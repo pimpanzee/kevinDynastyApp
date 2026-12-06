@@ -15,6 +15,9 @@ interface RawPlayerScores {
   playerScores?: { playerScore?: RawScore | RawScore[] };
 }
 interface RawScore { id?: string; score?: string; isAvailable?: string }
+interface RawProjected {
+  projectedScores?: { playerScore?: RawScore | RawScore[] };
+}
 
 /**
  * Projected points for the given players (MFL ids) in one week: Sleeper's
@@ -31,11 +34,42 @@ export async function getProjections(week: number, playerIds: string[], season: 
     getScoringRules(season),
     getPlayers(season),
   ]);
+  const unprojected: string[] = [];
   for (const id of playerIds) {
     const s = table[sleeperIds[id]];
     const position = players.get(id)?.position;
-    if (!s || !position || (s.gp ?? 1) <= 0) continue;
+    if (!position) continue;
+    if (!s) { unprojected.push(id); continue; }
+    if ((s.gp ?? 1) <= 0) continue;
     out.set(id, scorePoints(position, s, rules));
+  }
+  // Without Sleeper's week at all (fetch failed), leave the week unprojected
+  // rather than mix in MFL's numbers for everyone.
+  if (unprojected.length && Object.keys(table).length) {
+    for (const [id, points] of await getMflProjections(week, unprojected, season)) out.set(id, points);
+  }
+  return out;
+}
+
+/** MFL's own projected points for these players in one week. Empty if MFL has none. */
+async function getMflProjections(week: number, playerIds: string[], season: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const CHUNK = 100;
+  for (let i = 0; i < playerIds.length; i += CHUNK) {
+    const chunk = playerIds.slice(i, i + CHUNK).sort();
+    try {
+      const body = await mflGet<RawProjected>('projectedScores', {
+        params: { W: week, PLAYERS: chunk.join(',') },
+        ttl: TTL.LIVE,
+        season,
+      });
+      for (const s of asArray(body.projectedScores?.playerScore)) {
+        const points = s.score ? num(s.score) : 0;
+        if (s.id && points > 0) out.set(s.id, points);
+      }
+    } catch {
+      // A fallback; the week stands without it.
+    }
   }
   return out;
 }
