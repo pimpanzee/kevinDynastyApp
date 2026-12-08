@@ -150,7 +150,7 @@ async function news(player, cors, ctx) {
   let res = await cache.match(key);
   if (!res) {
     try {
-      const upstream = await fetch(`${ESPN_NEWS}?limit=6&playerId=${player}`, { headers: { Accept: 'application/json' } });
+      const upstream = await fetch(`${ESPN_NEWS}?limit=25&playerId=${player}`, { headers: { Accept: 'application/json' } });
       if (!upstream.ok) return json({ error: `ESPN news failed (${upstream.status})` }, 502, cors);
       const body = await upstream.json();
       const feed = (body.feed ?? [])
