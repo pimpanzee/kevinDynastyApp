@@ -124,6 +124,12 @@ league's assigned host once (or takes `MFL_HOST`), attaches `JSON=1` and an
 `APIKEY` when configured, serialises requests with a minimum gap, and backs off
 progressively on a 429 rather than retrying tightly.
 
+## Where the data comes from
+
+[docs/data-sources.md](docs/data-sources.md) maps every source (MFL, the relay,
+Sleeper, ESPN) to the screens that use it, with refresh times and caches. It
+spells out when points come from MFL and when from Sleeper's live stats.
+
 ## Things that are derived, not reported
 
 MFL does not supply everything the designs show. Where a figure is computed
