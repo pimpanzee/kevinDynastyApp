@@ -17,6 +17,9 @@ export const MAX_WORDS = 500;
 const MAX_GAME_WORDS = 75;
 const MAX_STORYLINES = 3;
 const MAX_GAME_HEADLINE = 70;
+/** Projections and dollar figures the whole recap may quote: they're seasoning, not every game's punchline. */
+export const MAX_PROJECTIONS = 2;
+export const MAX_MONEY = 2;
 
 /** The league lore: a private file in the Claude project the weekly task runs in, kept out of this public repo. */
 export const LORE_FILE = '/mnt/project-files/weekly-recap/lore.md';
@@ -134,7 +137,12 @@ export function instructions(tone) {
       'points) must appear in the JSON; do not compute new ones such as differences or averages. ' +
       'Write numbers exactly as given (88.2, not 88).',
     '- Do not invent events, injuries, quotes, or player news. Refer to teams by their team names.',
-    '- "seriesBefore" is the all-time series before this week\'s game. Standings are by record, unofficial.',
+    '- "seriesBefore" is the all-time series before this week\'s game.',
+    '- Standings: read standingsNote. The league is ranked by victory points (VP), not by win-loss record, and the ' +
+      'top-half score (the weekly median) is a separate VP, not a win. "record" (like 9-4) is head-to-head games only. ' +
+      'Never say who leads, is "first", or is in or out of a playoff spot from the record: use the VP order and ' +
+      '"playoffPicture" (division leaders, wild card, first team out, the bye). A loss with a top-half score still ' +
+      'banks 1 VP (the game\'s "victoryPoints" says so); a team that loses AND finishes in the bottom half got nothing.',
     '- If historyComplete is false, make no "all-time" or "league history" claims.',
     '- Carry the season\'s stories forward: tie this week to the ledger where it fits ("the skid hits six").',
     '- Keep it tight: pick the best one or two details for each game and leave the rest out, but every game gets a roast.',
@@ -143,17 +151,26 @@ export function instructions(tone) {
       'you just paid for, is prime roast material. So is starting someone listed as out ("injuredStarters").',
     '- Other roast material in the facts: "byeStarters" (started a player whose NFL team had no game), "revenge" ' +
       '(a player torching the team that traded him away), "tradeScoreboard" (points each side has got from a trade ' +
-      'since it happened), "salaryBusts" and "bargains" (salary vs points), "bestLineups" (points left on the bench, ' +
-      'and whether the best lineup would have won), "seasonLuck" (record vs all-play record), and "droppedAndWentOff" ' +
+      'since it happened), "salaryBusts" and "bargains" (huge salary misses and steals), "bigBusts" and "bigBooms" ' +
+      '(huge misses against projection), "bestLineups" (points left on the bench, and whether the best lineup would ' +
+      'have won), "rankings" (below), and "droppedAndWentOff" ' +
       '(a player a team cut, now scoring for someone else), and "draftPicks" (who owns whose future firsts and ' +
       'seconds: a bad team that traded away its own first gets no reward for losing, and someone else profits).',
-    '- Bench calls: benchMisses and duds carry MFL projections. If the started player was projected well above the ' +
+    `- Projections and salaries are seasoning, not a punchline for every game. Quote a projection only for a ` +
+      `bigBusts or bigBooms player, and a salary or bid only for salaryBusts, bargains, or a trade or waiver story where ` +
+      `the price is the joke. At most ${MAX_PROJECTIONS} projections and ${MAX_MONEY} dollar figures in the whole recap.`,
+    '- Rankings: "rankings" is the app\'s Rankings tab (power rank, PWR, luck). Work in a big power-ranking move ' +
+      '("bigMoves") or a turn of luck ("luckTurns": a lucky team finally catching a bad break, or an unlucky one ' +
+      'finally stealing a win) when there is one; that is the story, not the whole table. "luckiest" and ' +
+      '"unluckiest" are the season\'s luck leaders. Use the tab\'s numbers as given.',
+    '- Bench calls: benchMisses carry MFL projections so you can judge the call; don\'t quote them. If the started player was projected well above the ' +
       'benched one, the start was the right call and it just didn\'t work out. Don\'t flame that as a dumb decision; ' +
       'call it bad luck or skip it. Save the "what were you thinking" roasts for starting the lower projection, a bye, ' +
       'an injured player, or benching the guy you just traded or paid for.',
-    '- Rebuilding teams sell stars for picks and take back salary dumps to make deals work. Judge a rebuilder\'s ' +
-      'trades by what they sold and the picks they got, not by the filler they took back; don\'t roast a salary dump ' +
-      'for not playing.',
+    '- Rebuilding teams ("rebuildingTeams", and trade scoreboard sides marked rebuilding) are selling for picks on ' +
+      'purpose. Losing their side of a trade on points is the point of the trade: don\'t roast it, its scoreboard, or ' +
+      'the salary-dump filler they took back. Judge their trades by the picks they got. Their losses on the field and ' +
+      'the pick haul are still fair game.',
     '- Only call a trade or pickup new, fresh or "this week" if it is in this week\'s trades or waivers. ' +
       'The ledger notes say which week older moves happened.',
     '- Each game gets its own headline: a few punchy words on the best joke or detail of that game, like a ' +
@@ -253,6 +270,11 @@ export function problems(recap, { facts, storylines, recentJokes = [] }) {
   const long = recap.matchups.filter((m) => words(m.text) > MAX_GAME_WORDS).map((m) => m.winner);
   if (long.length) out.push(`Keep each game under ${MAX_GAME_WORDS} words (too long: ${long.join(', ')}).`);
   if (recap.storylines.length > MAX_STORYLINES) out.push(`At most ${MAX_STORYLINES} storylines.`);
+  const text = recapText(recap);
+  const projections = (text.match(/\bproject(?:ed|ion|ions)\b/gi) ?? []).length;
+  if (projections > MAX_PROJECTIONS) out.push(`The recap mentions projections ${projections} times; keep it to ${MAX_PROJECTIONS}, for the biggest busts or booms only.`);
+  const money = (text.match(/\$\s?\d/g) ?? []).length;
+  if (money > MAX_MONEY) out.push(`The recap quotes ${money} dollar figures; keep it to ${MAX_MONEY}, for the biggest salary busts or bargains only.`);
   const bad = checkNumbers(recap, { facts, storylines });
   if (bad.length) out.push(`These numbers aren't in the facts: ${bad.join(', ')}. Use only numbers from the JSON, exactly as written.`);
   return out;
