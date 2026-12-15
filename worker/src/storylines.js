@@ -11,7 +11,7 @@
  * Pure functions: the relay replays the season week by week (relay.js `ledger`).
  */
 
-import { parsePlayers, seasonLog, standingsAfter, streak } from './facts.js';
+import { leagueStandings, parsePlayers, playoffPicture, seasonLog, streak } from './facts.js';
 
 /** A story with no new note for this many weeks closes. */
 export const QUIET_WEEKS = 3;
@@ -69,8 +69,10 @@ function close(s, week, text) {
  * - `teams`: { fid: { week: playersString } } this season.
  * - `moves`: readMoves() of this week's transactions.
  * - `names`: { fid: team name }; `players`: { id: { name, pos, team } }.
+ * - `league`: { vp, divisionOf, divisionNames } for the league's own
+ *   standings and playoff format (facts.js leagueStandings, playoffPicture).
  */
-export function stepLedger(prev, { season, week, games, teams, moves, names, players, regEnd = 14 }) {
+export function stepLedger(prev, { season, week, games, teams, moves, names, players, regEnd = 14, league = {} }) {
   const ledger = structuredClone(prev ?? []);
   const team = (fid) => names[fid] ?? `Team ${fid}`;
   const who = (id) => players[id]?.name ?? `player ${id}`;
@@ -147,20 +149,30 @@ export function stepLedger(prev, { season, week, games, teams, moves, names, pla
     if (lines.length) touch(ledger, week, { id: s.id, text: lines.join('; ') + '.' });
   }
 
-  // The playoff line: teams moving in or out of the top PLAYOFF_TEAMS in the
+  // The playoff line: teams moving in or out of the playoff field in the
   // regular season, from RACE_FROM on (before that, half the league is tied).
+  // The field is the league's own: division leaders and wild cards by
+  // victory points, or the top PLAYOFF_TEAMS when divisions aren't known.
   if (week >= RACE_FROM && week <= regEnd) {
-    const now = standingsAfter(log, week);
-    const before = Object.fromEntries(standingsAfter(log, week - 1).map((r) => [r.fid, r.rank]));
+    const shape = { vp: league.vp, divisionOf: league.divisionOf ?? {} };
+    const field = (rows) => {
+      const pic = playoffPicture(rows, league.divisionNames ?? {});
+      const spots = {};
+      if (pic) for (const c of pic) {
+        for (const l of c.leaders) spots[l.fid] = `leads ${l.division}`;
+        if (c.wildCard) spots[c.wildCard] = 'wild card';
+      } else for (const r of rows) if (r.rank <= PLAYOFF_TEAMS) spots[r.fid] = `${ordinal(r.rank)}`;
+      return spots;
+    };
+    const now = leagueStandings(log, week, shape);
+    const inNow = field(now), inBefore = field(leagueStandings(log, week - 1, shape));
     for (const r of now) {
-      const was = before[r.fid];
-      if (!was) continue;
-      const inNow = r.rank <= PLAYOFF_TEAMS, inBefore = was <= PLAYOFF_TEAMS;
-      if (inNow === inBefore) continue;
+      if (!!inNow[r.fid] === !!inBefore[r.fid]) continue;
+      const where = `${r.vp ? `${r.vp} VP, ` : ''}${r.w}-${r.l}${r.t ? `-${r.t}` : ''}`;
       touch(ledger, week, {
         id: `race:${r.fid}`, kind: 'race', teams: [r.fid],
         title: `${team(r.fid)} and the playoff line`,
-        text: inNow ? `${team(r.fid)} climbed into a playoff spot (${ordinal(r.rank)} by record).` : `${team(r.fid)} fell out of a playoff spot (${ordinal(r.rank)} by record).`,
+        text: inNow[r.fid] ? `${team(r.fid)} moved into the playoff field (${inNow[r.fid]}, ${where}).` : `${team(r.fid)} dropped out of the playoff field (${where}).`,
       });
     }
   }

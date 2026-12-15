@@ -6,7 +6,9 @@ import BottomSheet from '@/components/BottomSheet';
 import InjuryTag from '@/components/InjuryTag';
 import { posColor } from '@/components/pos';
 import { DISPLAY, money } from '@/components/team/format';
+import RosterWarning from '@/components/RosterWarning';
 import { deadCap } from '@/lib/cap';
+import { rosterIssues } from '@/lib/rosterCheck';
 import { getMine, getWaivers, isError, write, type Mine, type PendingBid, type RelayError, type Waivers, SIGNED_OUT } from '@/lib/relay';
 import type { TeamsData } from '@/lib/types';
 
@@ -25,6 +27,8 @@ const STEP = 1;
 export interface WaiverRules {
   cap: number;
   limits: TeamsData['limits'];
+  /** Starter rules, for the roster check. */
+  lineup: TeamsData['lineup'];
   /** Each team's cap adjustments, by franchise id. */
   adj: Record<string, number>;
 }
@@ -39,7 +43,7 @@ export interface PlayerInfo {
 type Notice = { tone: 'ok' | 'bad'; text: string };
 
 
-export function useWaivers({ cap, limits, adj }: WaiverRules, enabled: boolean, name: (id: string) => string) {
+export function useWaivers({ cap, limits, lineup, adj }: WaiverRules, enabled: boolean, name: (id: string) => string) {
   const [mine, setMine] = useState<Mine | null>(null);
   const [waivers, setWaivers] = useState<Waivers | null>(null);
   const [loadError, setLoadError] = useState<RelayError | null>(null);
@@ -92,6 +96,7 @@ export function useWaivers({ cap, limits, adj }: WaiverRules, enabled: boolean, 
   return {
     mine, loadError, notice, setNotice, busy, room, active, pending,
     rosterMax: limits.rosterMax,
+    rules: { cap, limits, lineup },
     /** Who MFL says is a free agent right now; null until read. */
     freeAgents: waivers ? new Set(waivers.freeAgents) : null,
     placeBid, replaceClaims,
@@ -183,7 +188,14 @@ export function BidSheet({ id, edit, w, info, onClose }: { id: string; edit?: nu
   const dead = d ? deadCap(d.salary, d.contractYear) : 0;
   const after = Math.round((w.room - bid + freed - dead) * 100) / 100;
   const valid = Number.isInteger(bid) && bid >= MIN_BID;
-  const rosterFull = w.active >= w.rosterMax;
+  // Active roster once he's in: everyone active but the drop, plus him.
+  const activeAfter = roster.filter((r) => r.status === 'ROSTER' && r.id !== dropId).length + 1;
+  const rosterBad = activeAfter > w.rules.limits.rosterMax || activeAfter < w.rules.limits.rosterMin;
+  // What would be off about the roster if he's won (warn only; the claim can still go in).
+  const issues = w.mine ? rosterIssues({
+    activePos: [...roster.filter((r) => r.status === 'ROSTER' && r.id !== dropId).map((r) => info(r.id).pos), player.pos],
+    capUsed: w.rules.cap - after,
+  }, w.rules) : [];
 
   const confirm = async () => {
     if (old && w.pending) {
@@ -225,7 +237,7 @@ export function BidSheet({ id, edit, w, info, onClose }: { id: string; edit?: nu
 
             <div style={{ font: DISPLAY(11), letterSpacing: '.1em', color: 'var(--ink-3)', margin: '4px 0 6px' }}>DROP IF YOU WIN HIM</div>
             <div role="radiogroup" aria-label="Drop if you win him" style={{ maxHeight: 220, overflow: 'auto', border: '1px solid var(--line)', borderRadius: 2 }}>
-              <Choice on={dropId === null} onClick={() => setDropId(null)} title="No drop" sub={rosterFull ? 'Your roster is full, so MFL will likely reject this' : 'Keep everyone'} warn={rosterFull} />
+              <Choice on={dropId === null} onClick={() => setDropId(null)} title="No drop" sub="Keep everyone" />
               {droppable.map((r) => (
                 <Choice key={r.id} on={dropId === r.id} onClick={() => setDropId(r.id)} title={info(r.id).name}
                   sub={`${info(r.id).pos} · ${money(r.salary)} · dead ${money(deadCap(r.salary, r.contractYear))}`} />
@@ -237,7 +249,10 @@ export function BidSheet({ id, edit, w, info, onClose }: { id: string; edit?: nu
               {d && <Line label={`${info(d.id).name} off your cap`} value={money(freed)} />}
               {d && <Line label="Dead cap" value={money(dead)} tone="var(--fall)" />}
               <Line label="Room if you win (est.)" value={money(after)} tone={after < 0 ? 'var(--live)' : undefined} />
+              <Line label="Active roster if you win" value={`${activeAfter} (${activeAfter - w.active >= 0 ? '+' : '−'}${Math.abs(activeAfter - w.active)})`} tone={rosterBad ? 'var(--live)' : undefined} />
             </div>
+            <RosterWarning title="IF YOU WIN HIM" issues={issues} style={{ marginBottom: 12 }}
+              footer={`You can still ${old ? 'update' : 'place'} it. ${d ? 'Line up another move before kickoff if you need to.' : 'Pick a drop above, or line up another move before kickoff.'}`} />
             {w.notice?.tone === 'bad' && <div style={{ margin: '0 -16px 12px' }}><WaiverNotice w={w} /></div>}
             <button type="button" disabled={!valid || w.busy} onClick={confirm} style={{ ...bigBtn, opacity: valid ? 1 : 0.5 }}>
               {w.busy ? 'SENDING…' : `${old ? 'UPDATE CLAIM' : 'PLACE CLAIM'} · $${bid}`}
@@ -249,12 +264,12 @@ export function BidSheet({ id, edit, w, info, onClose }: { id: string; edit?: nu
   );
 }
 
-function Choice({ on, onClick, title, sub, warn }: { on: boolean; onClick: () => void; title: string; sub: string; warn?: boolean }) {
+function Choice({ on, onClick, title, sub }: { on: boolean; onClick: () => void; title: string; sub: string }) {
   return (
     <button type="button" role="radio" aria-checked={on} onClick={onClick} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', minHeight: 44, padding: '6px 12px', textAlign: 'left', border: 0, borderBottom: '1px solid var(--line)', background: on ? 'var(--bg-200)' : 'transparent', boxShadow: on ? 'inset 3px 0 0 var(--volt)' : undefined, color: 'var(--ink)', cursor: 'pointer' }}>
       <span style={{ flex: 1, minWidth: 0 }}>
         <span style={{ display: 'block', font: `${on ? 700 : 600} 13.5px/1.2 var(--font-body)` }}>{title}</span>
-        <span style={{ display: 'block', marginTop: 2, font: '500 12px/1.3 var(--font-body)', color: warn ? 'var(--fall)' : 'var(--ink-3)' }}>{sub}</span>
+        <span style={{ display: 'block', marginTop: 2, font: '500 12px/1.3 var(--font-body)', color: 'var(--ink-3)' }}>{sub}</span>
       </span>
       <span style={{ font: DISPLAY(14, 800), color: 'var(--volt)' }}>{on ? '✓' : ''}</span>
     </button>

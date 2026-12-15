@@ -157,7 +157,7 @@ function Sheet({ id, onClose }: { id: string; onClose: () => void }) {
       ) : (
         <>
           <Strip p={data} />
-          {data.espnId && <News espnId={data.espnId} />}
+          {data.espnId && <News espnId={data.espnId} name={data.name} />}
           <GameLog p={data} />
           <div style={{ height: 24 }} />
         </>
@@ -237,7 +237,7 @@ const RELAY = (process.env.NEXT_PUBLIC_LIVE_URL ?? '').replace(/\/$/, '');
 const newsUrl = (espnId: string) =>
   RELAY
     ? `${RELAY}/news?player=${encodeURIComponent(espnId)}`
-    : `https://site.api.espn.com/apis/fantasy/v2/games/ffl/news/players?limit=6&playerId=${encodeURIComponent(espnId)}`;
+    : `https://site.api.espn.com/apis/fantasy/v2/games/ffl/news/players?limit=25&playerId=${encodeURIComponent(espnId)}`;
 const newsCache = new Map<string, NewsItem[]>();
 
 /** ["18 hours ago", "18h"]. */
@@ -252,16 +252,51 @@ function ago(iso: string): [string, string] {
   return ['just now', 'now'];
 }
 
+/** How far back the card looks; if he's had nothing in that long, it shows his last few items instead. */
+const NEWS_DAYS = 7;
+const NEWS_FALLBACK = 3;
+/** The list stops growing at about five and a half headlines (the cut-off row shows it scrolls); past that it scrolls inside. */
+const NEWS_MAX_H = 212;
+
 /**
- * LATEST NEWS. Collapsed: the newest item open (text clamped to two lines)
- * and one older headline. ALL NEWS expands the list in place; each headline
- * opens its own text and closes the other; SHOW LESS collapses.
+ * Round-ups that only name him in passing: weekly buzz, winners and losers,
+ * inactives lists, pickups, rankings. Matched on the headline.
  */
-function News({ espnId }: { espnId: string }) {
+const DIGEST = /\b(buzz|winners and losers|inactives|pickups?|waiver wire|rankings?|start(,| or| and|\/) ?sit|sleepers|busts|takeaways|overreactions|what we learned|things to know|biggest questions|knockout league|cheat sheet|mailbag|power rankings|best bets|picks|preview|recap|predictions|DFS)\b/i;
+
+/** "Josh Jacobs" or "Jacobs, Josh" -> "josh jacobs", suffixes and punctuation dropped. */
+function plainName(name: string): string {
+  const [last, first] = name.includes(',') ? name.split(',').map((x) => x.trim()) : [name, ''];
+  return `${first} ${last}`.toLowerCase().replace(/[.'’]/g, '').replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Player updates (Rotowire blurbs) are always about him. Any other piece
+ * (an ESPN story or video) stays only when his full name is in the headline
+ * and the headline isn't a round-up.
+ */
+export function aboutHim(n: Pick<NewsItem, 'headline' | 'type'>, name: string): boolean {
+  if ((n.type ?? '').toLowerCase() === 'rotowire') return true;
+  const head = n.headline.toLowerCase().replace(/[.'’]/g, '');
+  return head.includes(plainName(name)) && !DIGEST.test(n.headline);
+}
+
+/** His news from the last NEWS_DAYS days, newest first; if there's none, his last NEWS_FALLBACK items. */
+export function recentNews(feed: NewsItem[], name: string, now = Date.now()): { items: NewsItem[]; older: boolean } {
+  const mine = feed.filter((n) => aboutHim(n, name)).sort((a, b) => Date.parse(b.published) - Date.parse(a.published));
+  const recent = mine.filter((n) => now - Date.parse(n.published) <= NEWS_DAYS * 864e5);
+  return recent.length ? { items: recent, older: false } : { items: mine.slice(0, NEWS_FALLBACK), older: mine.length > 0 };
+}
+
+/**
+ * NEWS. Every item starts as a one-line headline with its age; tapping one
+ * opens its full text and ESPN link, tapping again closes it. Several can be
+ * open at once.
+ */
+function News({ espnId, name }: { espnId: string; name: string }) {
   const [items, setItems] = useState<NewsItem[] | null>(newsCache.get(espnId) ?? null);
   const [failed, setFailed] = useState(false);
-  const [all, setAll] = useState(false);
-  const [open, setOpen] = useState(0);
+  const [open, setOpen] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     if (newsCache.has(espnId)) return;
@@ -277,47 +312,43 @@ function News({ espnId }: { espnId: string }) {
     return () => { cancelled = true; };
   }, [espnId]);
 
-  const list = items ?? [];
-  const shown = all ? list : list.slice(0, 2);
+  const { items: list, older } = recentNews(items ?? [], name);
+  const toggle = (id: number) => setOpen((s) => { const t = new Set(s); if (t.has(id)) t.delete(id); else t.add(id); return t; });
   const note = { padding: '12px 16px', font: '500 13px/1.4 var(--font-body)', color: 'var(--ink-3)' } as const;
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 32, padding: '0 16px', borderBottom: '1px solid var(--edge)' }}>
         <span aria-hidden style={{ width: 6, height: 12, background: 'var(--volt)', transform: 'skewX(-12deg)' }} />
-        <span style={{ font: DISPLAY(12), letterSpacing: '.12em' }}>LATEST NEWS</span>
-        {list.length > 2 && (
-          <button type="button" aria-expanded={all} onClick={() => { setAll((v) => !v); setOpen(0); }} style={{ marginLeft: 'auto', border: 0, background: 'none', padding: '8px 0', cursor: 'pointer', font: DISPLAY(11), letterSpacing: '.1em', color: 'var(--ink-3)' }}>
-            {all ? 'SHOW LESS' : `ALL NEWS (${list.length})`}
-          </button>
+        <span style={{ font: DISPLAY(12), letterSpacing: '.12em' }}>NEWS</span>
+        {items && !failed && (
+          <span style={{ marginLeft: 'auto', font: DISPLAY(11), letterSpacing: '.1em', color: 'var(--ink-3)' }}>{older ? 'LATEST' : `LAST ${NEWS_DAYS} DAYS`}</span>
         )}
       </div>
       {failed ? <div style={note}>News couldn&apos;t load right now.</div>
         : !items ? <div aria-busy="true" style={{ ...note, animation: 'blip 1.6s infinite' }}>Loading…</div>
         : list.length === 0 ? <div style={note}>No recent news.</div>
-        : shown.map((n, i) => {
-          const isOpen = i === open;
+        : <div style={{ maxHeight: NEWS_MAX_H, overflowY: 'auto', overscrollBehavior: 'contain' }}>{list.map((n) => {
+          const isOpen = open.has(n.id);
           const [long, short] = ago(n.published);
           const text = n.story || n.description || '';
           return (
-            <div key={n.id} style={{ padding: isOpen ? '10px 16px 12px' : '9px 16px', borderBottom: '1px solid var(--line)' }}>
-              <button type="button" aria-expanded={isOpen} onClick={() => setOpen(i)} style={{ display: 'flex', alignItems: 'baseline', gap: 10, width: '100%', border: 0, background: 'none', padding: 0, color: 'var(--ink)', textAlign: 'left', cursor: 'pointer' }}>
-                <span style={{ flex: 1, minWidth: 0, font: isOpen ? '600 14.5px/1.3 var(--font-body)' : '500 13px/1.3 var(--font-body)', ...(isOpen ? {} : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }) }}>{n.headline}</span>
-                {!isOpen && <span style={{ flex: 'none', font: '500 11px/1 var(--font-body)', color: 'var(--ink-3)' }}>{short}</span>}
+            <div key={n.id} style={{ padding: isOpen ? '10px 16px 12px' : '10px 16px', borderBottom: '1px solid var(--line)' }}>
+              <button type="button" aria-expanded={isOpen} onClick={() => toggle(n.id)} style={{ display: 'flex', alignItems: 'baseline', gap: 10, width: '100%', border: 0, background: 'none', padding: 0, color: 'var(--ink)', textAlign: 'left', cursor: 'pointer' }}>
+                <span style={{ flex: 1, minWidth: 0, font: isOpen ? '600 14px/1.3 var(--font-body)' : '500 13px/1.3 var(--font-body)', ...(isOpen ? {} : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }) }}>{n.headline}</span>
+                <span style={{ flex: 'none', font: '500 11px/1 var(--font-body)', color: 'var(--ink-3)' }}>{short}</span>
               </button>
               {isOpen && (
                 <>
-                  <div style={{ marginTop: 3, font: '500 11px/1 var(--font-body)', color: 'var(--ink-3)' }}>{long}{n.type ? ` · via ${n.type}` : ''}</div>
+                  <div style={{ marginTop: 4, font: '500 11px/1 var(--font-body)', color: 'var(--ink-3)' }}>{long}{n.type ? ` · via ${n.type}` : ''}</div>
                   {text && text !== n.headline && (
-                    <div style={{ marginTop: 6, font: '400 13px/1.4 var(--font-body)', color: 'var(--ink-2)', ...(all ? {} : { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' as const, overflow: 'hidden' }) }}>{text}</div>
+                    <div style={{ marginTop: 6, font: '400 13px/1.4 var(--font-body)', color: 'var(--ink-2)' }}>{text}</div>
                   )}
-                  {all && (
-                    <a href={`https://www.espn.com/nfl/player/_/id/${espnId}`} target="_blank" rel="noreferrer" style={{ display: 'inline-block', marginTop: 6, font: DISPLAY(11), letterSpacing: '.1em', color: 'var(--ink-2)' }}>READ ON ESPN ↗</a>
-                  )}
+                  <a href={`https://www.espn.com/nfl/player/_/id/${espnId}`} target="_blank" rel="noreferrer" style={{ display: 'inline-block', marginTop: 6, font: DISPLAY(11), letterSpacing: '.1em', color: 'var(--ink-2)' }}>READ ON ESPN ↗</a>
                 </>
               )}
             </div>
           );
-        })}
+        })}</div>}
     </div>
   );
 }

@@ -11,6 +11,22 @@ import { list } from './alerts.js';
 
 const r1 = (n) => Math.round(n * 10) / 10;
 
+/**
+ * What makes a projection or a salary worth a line: the recap kept quoting
+ * them for ordinary misses, so the fact sheet only carries the huge ones.
+ */
+const BUST_PROJ = 15; // a bust was projected at least this,
+const BUST_BY = 12; //   and fell this far short
+const BOOM_MIN = 25; // a boom scored at least this,
+const BOOM_BY = 18; //   this far over projection
+const BUST_SALARY = 200; // salary busts: paid at least this,
+const BUST_SALARY_PTS = 5; //   scored at most this
+const BARGAIN_SALARY = 10; // bargains: paid at most this,
+const BARGAIN_PTS = 25; //   scored at least this
+/** A rankings move this big is worth a mention, and a season luck this big makes a turn of luck news. */
+const BIG_RANK_MOVE = 3;
+const BIG_LUCK = 1;
+
 /** "id:score:starter,…" (hist_teams.players) → [{ id, score, starter }]. */
 export function parsePlayers(s) {
   return String(s ?? '')
@@ -52,23 +68,124 @@ export function streak(entries) {
 }
 
 /**
- * Regular season standings after `week`: wins, then points for. [{ fid, w, l, t, pf, rank }].
- * A simple order for "who moved up": the app's Standings use the league's
- * own sort (victory points and tiebreakers), so the recap shouldn't quote ranks as official.
+ * The teams that scored in the top half of a week ("beat the median"), the
+ * way victory points count it (lib/mfl/standings.ts): sorted by score, the
+ * first scores.length / buckets get the first bucket.
  */
-export function standingsAfter(log, week) {
-  const rows = Object.entries(log).map(([fid, es]) => {
-    const reg = es.filter((e) => !e.playoff && e.week <= week);
+export function topHalf(scores, buckets = 2) {
+  const ranked = scores.slice().sort((a, b) => b[1] - a[1]);
+  const size = ranked.length / buckets;
+  return new Set(ranked.filter((_, i) => i < size).map(([fid]) => fid));
+}
+
+/**
+ * The league's standings after `week`, in its own order: victory points
+ * when the league uses them (`vp`: { start, end, win, tie, buckets }), then
+ * head-to-head win %, then points for. The rule book's other tiebreakers
+ * (H2H, division and conference record) aren't applied.
+ * [{ fid, rank, w, l, t, medW, medL, vp, pf, division, conference }].
+ */
+export function leagueStandings(log, week, { vp = null, divisionOf = {} } = {}) {
+  const byWeek = {};
+  for (const [fid, es] of Object.entries(log)) for (const e of es) if (!e.playoff && e.week <= week) (byWeek[e.week] ??= []).push([fid, e.pf]);
+  const rows = Object.fromEntries(Object.keys(log).map((fid) => [fid, { fid, w: 0, l: 0, t: 0, medW: 0, medL: 0, vp: 0, pf: 0, ...divisionOf[fid] }]));
+  for (const [fid, es] of Object.entries(log)) {
+    for (const e of es) {
+      if (e.playoff || e.week > week) continue;
+      const r = rows[fid];
+      r[e.result === 'W' ? 'w' : e.result === 'L' ? 'l' : 't'] += 1;
+      r.pf += e.pf;
+      if (vp && e.week >= vp.start && e.week <= vp.end) r.vp += e.result === 'W' ? vp.win : e.result === 'T' ? vp.tie : 0;
+    }
+  }
+  if (vp?.buckets?.length) {
+    for (const [w, scores] of Object.entries(byWeek)) {
+      if (Number(w) < vp.start || Number(w) > vp.end) continue;
+      const top = topHalf(scores, vp.buckets.length);
+      for (const [fid] of scores) {
+        const r = rows[fid];
+        if (top.has(fid)) { r.medW += 1; r.vp += vp.buckets[0]; } else r.medL += 1;
+      }
+    }
+  }
+  const pct = (r) => (r.w + r.t / 2) / (r.w + r.l + r.t || 1);
+  return Object.values(rows)
+    .map((r) => ({ ...r, pf: r1(r.pf) }))
+    .sort((a, b) => b.vp - a.vp || pct(b) - pct(a) || b.pf - a.pf)
+    .map((r, i) => ({ ...r, rank: i + 1 }));
+}
+
+/**
+ * Who's in the playoffs if the season ended now (league-playoff-format):
+ * per conference, each division's leader and one wild card (the best team
+ * left), the first team out, and which team holds the bye (best in its
+ * conference). `rows` from leagueStandings, already in order.
+ */
+export function playoffPicture(rows, divisionNames = {}) {
+  const confs = [...new Set(rows.map((r) => r.conference).filter((c) => c != null))];
+  if (!confs.length) return null;
+  return confs.map((c) => {
+    const inConf = rows.filter((r) => r.conference === c);
+    const leaders = [...new Set(inConf.map((r) => r.division))].map((d) => inConf.find((r) => r.division === d));
+    const rest = inConf.filter((r) => !leaders.includes(r));
     return {
-      fid,
-      w: reg.filter((e) => e.result === 'W').length,
-      l: reg.filter((e) => e.result === 'L').length,
-      t: reg.filter((e) => e.result === 'T').length,
-      pf: r1(reg.reduce((n, e) => n + e.pf, 0)),
+      leaders: leaders.map((r) => ({ fid: r.fid, division: divisionNames[r.division] ?? r.division })),
+      bye: leaders.slice().sort((a, b) => a.rank - b.rank)[0]?.fid,
+      wildCard: rest[0]?.fid,
+      firstOut: rest[1]?.fid,
     };
   });
-  rows.sort((a, b) => b.w + b.t / 2 - (a.w + a.t / 2) || b.pf - a.pf);
-  return rows.map((r, i) => ({ ...r, rank: i + 1 }));
+}
+
+/**
+ * The Rankings tab's power rankings (lib/ratings.ts, keep in step), worked
+ * out from weeks 1..n of `weeks`: [{ scores: [[fid, pts]], best: { fid: pts },
+ * games: [[a, b]] }]. PWR blends all-play win % 40%, last 3 weeks' scoring
+ * 25%, points for 20% and lineup efficiency 15% as z-scores; LUCK is actual
+ * wins minus all-play expected wins.
+ * { fid: { rank, pwr, luck, allPlay } }.
+ */
+export function powerRankings(weeks) {
+  const t = {};
+  const get = (fid) => (t[fid] ??= { pf: 0, pp: 0, wins: 0, games: 0, apW: 0, apL: 0, apT: 0, scores: [] });
+  for (const wk of weeks) {
+    for (const [fid, pts] of wk.scores) {
+      const x = get(fid);
+      x.pf += pts;
+      x.pp += wk.best?.[fid] ?? pts;
+      x.scores.push(pts);
+      for (const [o, op] of wk.scores) {
+        if (o === fid) continue;
+        if (pts > op) x.apW += 1; else if (pts < op) x.apL += 1; else x.apT += 1;
+      }
+    }
+    const pts = Object.fromEntries(wk.scores);
+    for (const [a, b] of wk.games) {
+      const ta = get(a), tb = get(b);
+      ta.games += 1; tb.games += 1;
+      if (pts[a] > pts[b]) ta.wins += 1;
+      else if (pts[b] > pts[a]) tb.wins += 1;
+      else { ta.wins += 0.5; tb.wins += 0.5; }
+    }
+  }
+  const ids = Object.keys(t);
+  const mean = (xs) => xs.reduce((s, x) => s + x, 0) / (xs.length || 1);
+  const sd = (xs) => { const m = mean(xs); return Math.sqrt(mean(xs.map((x) => (x - m) ** 2))) || 1; };
+  const inputs = ids.map((id) => {
+    const x = t[id];
+    const ap = x.apW + x.apL + x.apT;
+    return { id, allPlay: ap ? (x.apW + x.apT / 2) / ap : 0, last3: mean(x.scores.slice(-3)), pf: x.pf, eff: x.pp ? x.pf / x.pp : 0 };
+  });
+  const z = (k) => { const xs = inputs.map((i) => i[k]); const m = mean(xs), s = sd(xs); return (v) => (v - m) / s; };
+  const [zA, zL, zP, zE] = [z('allPlay'), z('last3'), z('pf'), z('eff')];
+  const pwr = Object.fromEntries(inputs.map((i) => [i.id, Math.max(0, Math.min(100, Math.round(50 + 15 * (0.4 * zA(i.allPlay) + 0.25 * zL(i.last3) + 0.2 * zP(i.pf) + 0.15 * zE(i.eff)))))]));
+  const order = ids.slice().sort((a, b) => pwr[b] - pwr[a] || t[b].pf - t[a].pf);
+  return Object.fromEntries(order.map((id, i) => {
+    const x = t[id];
+    const ap = x.apW + x.apL + x.apT;
+    const apPct = ap ? (x.apW + x.apT / 2) / ap : 0;
+    return [id, { rank: i + 1, pwr: pwr[id], luck: r1(x.wins - apPct * x.games), allPlay: `${x.apW}-${x.apL}${x.apT ? `-${x.apT}` : ''}` }];
+  }));
 }
 
 /**
@@ -208,13 +325,23 @@ const playerLabel = (p) => `${p.name} (${[p.pos, p.team].filter(Boolean).join(',
  * - `complete`: every earlier season is stored. Until then, nothing claims
  *   "all-time" or "league history", since it would be wrong.
  */
-export function buildFacts({ season, week, history, teams, names, players, moves, next = [], regEnd = 14, injuries = {}, projections = {}, playing = null, salaries = {}, limits = null, seasonMoves = [], futurePicks = null, complete = true }) {
+export function buildFacts({ season, week, history, teams, names, players, moves, next = [], regEnd = 14, injuries = {}, projections = {}, playing = null, salaries = {}, limits = null, seasonMoves = [], futurePicks = null, complete = true, vp = null, divisionOf = {}, divisionNames = {}, optPts = {} }) {
   const team = (fid) => names[fid] ?? `Team ${fid}`;
   const pos = Object.fromEntries(Object.entries(players).map(([id, p]) => [id, p.pos]));
   const log = seasonLog(history.games, season, week);
   const thisWeek = history.games.filter(([s, w]) => s === season && w === week);
   const scores = thisWeek.flatMap(([, , h, hs, a, as]) => [[h, hs], [a, as]]);
   const prior = priorRecords(history.games, season, week);
+
+  // Victory points this week: the win, plus a top-half score.
+  const vpWeek = vp && week >= vp.start && week <= vp.end && vp.buckets?.length;
+  const top = vpWeek ? topHalf(scores, vp.buckets.length) : null;
+  const vpLine = (fid, result) => {
+    const won = result === 'W', half = top.has(fid);
+    const n = (won ? vp.win : result === 'T' ? vp.tie : 0) + (half ? vp.buckets[0] : 0);
+    const why = won && half ? 'win + top-half score' : won ? 'win, bottom-half score' : half ? 'lost, but top-half score' : 'lost and bottom-half score';
+    return `${team(fid)} ${n} VP (${why})`;
+  };
 
   // Results, closest to most lopsided.
   const results = thisWeek
@@ -225,6 +352,7 @@ export function buildFacts({ season, week, history, teams, names, players, moves
         winner: team(wid), loser: team(lid), score: `${r1(ws)}–${r1(ls)}`, margin: r1(ws - ls), tie: hs === as,
         playoff: kind !== 'regular' ? kind : undefined,
         seriesBefore: complete ? `${team(wid)} ${s.w}-${s.l}${s.t ? `-${s.t}` : ''} all-time vs ${team(lid)}` : undefined,
+        ...(vpWeek && kind === 'regular' && { victoryPoints: `${vpLine(wid, hs === as ? 'T' : 'W')}; ${vpLine(lid, hs === as ? 'T' : 'L')}` }),
       };
     })
     .sort((a, b) => a.margin - b.margin);
@@ -255,6 +383,15 @@ export function buildFacts({ season, week, history, teams, names, players, moves
     .map((p) => ({ player: players[p.id] ? playerLabel(players[p.id]) : `player ${p.id}`, team: team(p.fid), points: r1(p.score) }));
   const proj = (id) => (projections[id] != null ? { projected: r1(projections[id]) } : {});
   const duds = starters.filter((p) => players[p.id] && p.score <= 3).sort((a, b) => a.score - b.score).slice(0, 5)
+    .map((p) => ({ player: playerLabel(players[p.id]), team: team(p.fid), points: r1(p.score) }));
+  // Only the huge misses against projection are worth a line.
+  const vsProj = (p) => p.score - projections[p.id];
+  const hasProj = (p) => players[p.id] && projections[p.id] != null;
+  const bigBusts = starters.filter((p) => hasProj(p) && projections[p.id] >= BUST_PROJ && vsProj(p) <= -BUST_BY)
+    .sort((a, b) => vsProj(a) - vsProj(b)).slice(0, 2)
+    .map((p) => ({ player: playerLabel(players[p.id]), team: team(p.fid), points: r1(p.score), ...proj(p.id) }));
+  const bigBooms = starters.filter((p) => hasProj(p) && p.score >= BOOM_MIN && vsProj(p) >= BOOM_BY)
+    .sort((a, b) => vsProj(b) - vsProj(a)).slice(0, 2)
     .map((p) => ({ player: playerLabel(players[p.id]), team: team(p.fid), points: r1(p.score), ...proj(p.id) }));
   const benchMisses = Object.entries(rosters)
     .map(([fid, ps]) => ({ fid, miss: benchMiss(ps, pos) }))
@@ -283,11 +420,28 @@ export function buildFacts({ season, week, history, teams, names, players, moves
     .map(([fid, es]) => ({ fid, ...streak(es) }))
     .filter((s) => s.n >= 3 && s.result !== 'T')
     .map((s) => `${team(s.fid)} has ${s.result === 'W' ? 'won' : 'lost'} ${s.n} straight`);
-  const now = standingsAfter(log, Math.min(week, regEnd));
-  const before = Object.fromEntries(standingsAfter(log, Math.min(week - 1, regEnd)).map((r) => [r.fid, r.rank]));
+  const shape = { vp, divisionOf };
+  const now = leagueStandings(log, Math.min(week, regEnd), shape);
+  const before = Object.fromEntries(leagueStandings(log, Math.min(week - 1, regEnd), shape).map((r) => [r.fid, r.rank]));
+  const usesVp = now.some((r) => r.vp > 0);
+  const rec = (r) => `${r.w}-${r.l}${r.t ? `-${r.t}` : ''}`;
   const standings = now.map((r) => ({
-    rank: r.rank, team: team(r.fid), record: `${r.w}-${r.l}${r.t ? `-${r.t}` : ''}`, pointsFor: r.pf,
+    rank: r.rank, team: team(r.fid),
+    ...(r.division != null && { division: divisionNames[r.division] ?? r.division }),
+    ...(usesVp && { victoryPoints: r.vp }),
+    record: rec(r),
+    ...(usesVp && { medianRecord: `${r.medW}-${r.medL}` }),
+    pointsFor: r.pf,
     move: week > 1 && before[r.fid] ? before[r.fid] - r.rank : 0,
+  }));
+  const standingOf = Object.fromEntries(now.map((r) => [r.fid, r]));
+  const brief = (fid) => { const r = standingOf[fid]; return r ? `${team(fid)} (${usesVp ? `${r.vp} VP, ` : ''}${rec(r)})` : team(fid); };
+  const picture = week <= regEnd ? playoffPicture(now, divisionNames) : null;
+  const playoffPictureOut = picture && picture.map((c) => ({
+    divisionLeaders: c.leaders.map((l) => `${brief(l.fid)} leads ${l.division}`),
+    bye: c.bye && brief(c.bye),
+    wildCard: c.wildCard && brief(c.wildCard),
+    firstOut: c.firstOut && brief(c.firstOut),
   }));
 
   // How a player a team just got was used this week, with his injury status.
@@ -362,11 +516,11 @@ export function buildFacts({ season, week, history, teams, names, players, moves
 
   // Salaries: expensive starters who did nothing, cheap ones who went off.
   const paid = (p) => salaries[p.id] ?? 0;
-  const salaryBusts = starters.filter((p) => players[p.id] && paid(p) >= 100 && p.score <= 5)
-    .sort((a, b) => paid(b) - paid(a)).slice(0, 5)
+  const salaryBusts = starters.filter((p) => players[p.id] && paid(p) >= BUST_SALARY && p.score <= BUST_SALARY_PTS)
+    .sort((a, b) => paid(b) - paid(a)).slice(0, 2)
     .map((p) => ({ team: team(p.fid), player: label(p.id), salary: `$${r1(paid(p))}`, points: r1(p.score) }));
-  const bargains = starters.filter((p) => players[p.id] && salaries[p.id] && paid(p) <= 10 && p.score >= 20)
-    .sort((a, b) => b.score - a.score).slice(0, 5)
+  const bargains = starters.filter((p) => players[p.id] && salaries[p.id] && paid(p) <= BARGAIN_SALARY && p.score >= BARGAIN_PTS)
+    .sort((a, b) => b.score - a.score).slice(0, 2)
     .map((p) => ({ team: team(p.fid), player: label(p.id), salary: `$${r1(paid(p))}`, points: r1(p.score) }));
 
   // Best possible lineups: who left 15+ on the bench, and whether it would have won.
@@ -381,26 +535,51 @@ export function buildFacts({ season, week, history, teams, names, players, moves
     }))
     : [];
 
-  // Season luck: actual record against the record from playing everyone every week.
-  const allPlayRec = {};
-  for (let w = 1; w <= Math.min(week, regEnd); w += 1) {
-    const ws = history.games.filter(([s, gw]) => s === season && gw === w).flatMap(([, , h, hs, a, as]) => [[h, hs], [a, as]]);
-    for (const [fid, pts] of ws) {
-      const r = (allPlayRec[fid] ??= { w: 0, l: 0 });
-      for (const [o, op] of ws) if (o !== fid) { if (pts > op) r.w += 1; else if (pts < op) r.l += 1; }
+  // The Rankings tab (power rank, its move this week, luck), as the app works it out.
+  const rankWeek = (w) => {
+    const ws = history.games.filter(([s, gw, , , , , kind]) => s === season && gw === w && kind === 'regular');
+    const sc = ws.flatMap(([, , h, hs, a, as]) => [[h, hs], [a, as]]);
+    const best = {};
+    for (const [fid, pts] of sc) {
+      const ps = parsePlayers(teams[fid]?.[w]);
+      best[fid] = optPts[w]?.[fid] ?? (limits && ps.length ? Math.max(pts, bestLineup(ps, pos, limits)) : pts);
     }
-  }
-  const seasonLuck = standingsAfter(log, Math.min(week, regEnd)).map((r) => {
-    const ap = allPlayRec[r.fid] ?? { w: 0, l: 0 };
-    const games = r.w + r.l + r.t;
-    const luck = games && ap.w + ap.l ? r.w / games - ap.w / (ap.w + ap.l) : 0;
-    const pa = r1((log[r.fid] ?? []).filter((e) => !e.playoff && e.week <= week).reduce((n, e) => n + e.pa, 0));
-    return { team: team(r.fid), record: `${r.w}-${r.l}${r.t ? `-${r.t}` : ''}`, allPlayRecord: `${ap.w}-${ap.l}`, pointsAgainst: pa, luck };
-  }).sort((a, b) => b.luck - a.luck);
-  // One or two weeks of luck is noise.
-  if (week < 4) seasonLuck.length = 0;
-  const luckiest = seasonLuck.slice(0, 2).filter((x) => x.luck > 0.1).map(({ luck, ...x }) => x);
-  const unluckiest = seasonLuck.slice(-2).reverse().filter((x) => x.luck < -0.1).map(({ luck, ...x }) => x);
+    return { scores: sc, best, games: ws.map(([, , h, , a]) => [h, a]) };
+  };
+  const last = Math.min(week, regEnd);
+  const rankWeeks = [];
+  for (let w = 1; w <= last; w += 1) rankWeeks.push(rankWeek(w));
+  const ranks = last >= 1 ? powerRankings(rankWeeks) : {};
+  const ranksBefore = last >= 2 ? powerRankings(rankWeeks.slice(0, -1)) : {};
+  const signed = (n) => (n > 0 ? `+${n}` : `${n}`);
+  const ranked = Object.entries(ranks).sort((a, b) => a[1].rank - b[1].rank);
+  const rankRows = ranked.map(([fid, r]) => ({
+    rank: r.rank, team: team(fid), move: ranksBefore[fid] ? ranksBefore[fid].rank - r.rank : 0, pwr: r.pwr,
+    allPlayRecord: r.allPlay, luck: signed(r.luck),
+  }));
+  const luckLine = ([fid, r]) => `${team(fid)}: luck ${signed(r.luck)} (all-play ${r.allPlay})`;
+  // Luck turning: a lucky team that finally lost with a top-half score, or an
+  // unlucky one that finally won with a bottom-half score. One or two weeks of luck is noise.
+  const luckTurns = week >= 4 && week <= regEnd ? Object.entries(ranksBefore).flatMap(([fid, b]) => {
+    const was = b.luck, nowLuck = ranks[fid]?.luck;
+    const beat = allPlay[fid];
+    if (was >= BIG_LUCK && outcome[fid] === 'L' && beat >= Math.ceil(n / 2)) {
+      return [`${team(fid)} had been lucky (${signed(was)} wins) and finally caught a bad break: lost while outscoring ${beat} of ${n} teams; luck now ${signed(nowLuck)}`];
+    }
+    if (was <= -BIG_LUCK && outcome[fid] === 'W' && beat < Math.ceil(n / 2)) {
+      return [`${team(fid)} had been unlucky (${signed(was)} wins) and finally stole one: won while outscoring only ${beat} of ${n} teams; luck now ${signed(nowLuck)}`];
+    }
+    return [];
+  }) : [];
+  const rankings = week >= 2 && week <= regEnd ? {
+    note: 'The app\'s Rankings tab. PWR (0-100, 50 = average) blends all-play record, last 3 weeks of scoring, points for and lineup efficiency. ' +
+      'move = places gained (+) or lost (-) since last week. luck = actual wins minus the wins the all-play record expects (+ lucky, - unlucky).',
+    bigMoves: rankRows.filter((r) => Math.abs(r.move) >= BIG_RANK_MOVE).map((r) => `${r.team} ${r.move > 0 ? 'up' : 'down'} ${Math.abs(r.move)} to #${r.rank} in the power rankings`),
+    luckTurns,
+    luckiest: ranked.filter(([, r]) => r.luck >= BIG_LUCK).sort((a, b) => b[1].luck - a[1].luck).slice(0, 2).map(luckLine),
+    unluckiest: ranked.filter(([, r]) => r.luck <= -BIG_LUCK).sort((a, b) => a[1].luck - b[1].luck).slice(0, 2).map(luckLine),
+    table: rankRows,
+  } : null;
 
   // Players a team dropped this season who scored 15+ as a starter for someone else this week.
   const droppedBy = {};
@@ -427,10 +606,28 @@ export function buildFacts({ season, week, history, teams, names, players, moves
     }).filter(Boolean);
   })();
 
+  // Rebuilding teams: a losing record, and selling. They own more of other
+  // teams' firsts and seconds than they've traded away of their own, or they
+  // sent players out for picks this season. Losing their side of a trade's
+  // scoreboard is the plan, not news.
+  const isPick = (id) => !/^\d+$/.test(id);
+  const soldForPicks = new Set(seasonMoves.flatMap((m) => m.trades.flatMap((t) => [
+    ...(t.aGave.some((id) => !isPick(id)) && t.bGave.some(isPick) ? [t.a] : []),
+    ...(t.bGave.some((id) => !isPick(id)) && t.aGave.some(isPick) ? [t.b] : []),
+  ])));
+  const rebuilding = new Set(Object.keys(names).filter((fid) => {
+    const r = standingOf[fid];
+    if (!r || r.w + r.t / 2 >= (r.w + r.l + r.t) / 2) return false;
+    const top = (futurePicks ?? []).filter((p) => p.round <= 2);
+    const net = top.filter((p) => p.owner === fid && p.of !== fid).length - top.filter((p) => p.of === fid && p.owner !== fid).length;
+    return net > 0 || soldForPicks.has(fid);
+  }));
+  const rebuildingNames = new Set([...rebuilding].map(team));
+  for (const t of tradeScoreboard) for (const side of t.sides) if (rebuildingNames.has(side.team)) side.rebuilding = true;
+
   const nextWeek = next.map(([h, a]) => {
     const s = series(history.games, h, a, season, week + 1);
-    const rec = (fid) => standings.find((r) => r.team === team(fid))?.record ?? '';
-    return { game: `${team(h)} (${rec(h)}) vs ${team(a)} (${rec(a)})`, series: complete ? `${team(h)} ${s.w}-${s.l}${s.t ? `-${s.t}` : ''} all-time` : undefined };
+    return { game: `${brief(h)} vs ${brief(a)}`, series: complete ? `${team(h)} ${s.w}-${s.l}${s.t ? `-${s.t}` : ''} all-time` : undefined };
   });
 
   return {
@@ -439,15 +636,26 @@ export function buildFacts({ season, week, history, teams, names, players, moves
     highScore: sorted[0] && { team: team(sorted[0][0]), score: r1(sorted[0][1]) },
     lowScore: sorted.at(-1) && { team: team(sorted.at(-1)[0]), score: r1(sorted.at(-1)[1]) },
     unlucky, lucky, records,
-    topPlayers, duds, injuredStarters, byeStarters, benchMisses, bestLineups,
+    topPlayers, duds, bigBusts, bigBooms, injuredStarters, byeStarters, benchMisses, bestLineups,
     salaryBusts, bargains, revenge, droppedAndWentOff,
     streaks,
-    standingsNote: 'Ordered by record, then points for; not the official standings (those use victory points).',
+    standingsNote: usesVp
+      ? 'The league is ranked by victory points (VP), not win-loss record. Each week a team gets 1 VP for winning its game ' +
+        'and 1 VP for a top-half score (beating the weekly median), so a team can lose and still get 1 VP, or win and get only 1. ' +
+        '"record" is head-to-head games only; "medianRecord" is weeks in the top half / bottom half. Order is VP, then win %, then points for; ' +
+        'the rule book\'s other tiebreakers are not applied, so call teams level on VP tied.'
+      : 'Ordered by record, then points for; the rule book\'s tiebreakers are not applied.',
     standings,
+    ...(playoffPictureOut && {
+      playoffPictureNote: 'If the season ended today, per conference: each division leader and one wild card (best team left) make the playoffs; ' +
+        'the conference\'s best division leader gets the first-round bye. Ties on VP are unofficial.',
+      playoffPicture: playoffPictureOut,
+    }),
+    ...(rankings && { rankings }),
+    ...(rebuilding.size && { rebuildingTeams: [...rebuildingNames] }),
     ...(week === 1 && { movesNote: 'Week 1 trades and waiver adds include the whole offseason.' }),
     trades, waivers, tradeScoreboard,
     ...(draftPicks && { draftPicksNote: 'Future firsts and seconds that have changed hands, as owned now.', draftPicks }),
-    seasonLuck: { luckiest, unluckiest },
     nextWeek,
   };
 }

@@ -9,7 +9,9 @@ import LineupAlert from '@/components/LineupAlert';
 import { PlayerLink } from '@/components/PlayerCard';
 import PhoneFrame from '@/components/PhoneFrame';
 import { posColor } from '@/components/pos';
-import { capUsed, overCapBy } from '@/lib/cap';
+import RosterWarning from '@/components/RosterWarning';
+import { capUsed, deadCap, overCapBy } from '@/lib/cap';
+import { rosterIssues } from '@/lib/rosterCheck';
 import { lineupIssue, type LineupIssue } from '@/lib/lineupAlerts';
 import { getMine, isError, write, type Mine, type RelayError, SIGNED_OUT } from '@/lib/relay';
 import type { TeamsData } from '@/lib/types';
@@ -428,6 +430,16 @@ export default function LineupScreen({
   const irAfter = countAfter('INJURED_RESERVE');
   const taxiAfter = countAfter('TAXI_SQUAD');
   const activeOk = (n: number) => n >= limits.rosterMin && n <= limits.rosterMax;
+  // The soft roster check on the review: what would be off once the queued changes go through.
+  const queueIssues = mine && queue.length ? rosterIssues({
+    activePos: mine.roster.filter((p) => slotAfter(p.id, p.status) === 'ROSTER').map((p) => info(p.id).pos),
+    capUsed: Math.round((mine.roster.reduce((t, p) => {
+      const to = slotAfter(p.id, p.status);
+      // A drop leaves dead cap (a taxi player's salary never counted, so none for him).
+      if (to === null) return t + (p.status === 'TAXI_SQUAD' ? 0 : deadCap(p.salary, p.contractYear));
+      return t + (to === 'TAXI_SQUAD' ? 0 : p.salary);
+    }, 0) + (mine.capAdjust ?? capAdjust[mine.franchiseId] ?? 0)) * 100) / 100,
+  }, { cap, limits, lineup: rules }) : [];
 
   /** Why a move is blocked for him, or null when it is allowed. */
   const blocked = (id: string, k: MoveKey): string | null => {
@@ -642,6 +654,8 @@ export default function LineupScreen({
             <RuleCell before={`${rows.taxi.length}/${limits.taxi}`} value={`${taxiAfter}/${limits.taxi}`} label="TAXI" ok={taxiAfter <= limits.taxi} />
           </div>
           <div style={{ flex: 1, overflow: 'auto' }}>
+            <RosterWarning title="ROSTER AFTER THESE CHANGES" issues={queueIssues} style={{ margin: '12px 16px 0' }}
+              footer="You can still submit. A waiver claim or another move before kickoff can fix it." />
             {SEND_ORDER.map((k) => {
               const ids = rows.active.concat(rows.ir, rows.taxi).filter((id) => queued[id] === k);
               if (!ids.length) return null;
