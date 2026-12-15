@@ -1,0 +1,16 @@
+name: Check rebuild token (temporary)
+on:
+  push:
+    branches: [claude/project-thread-h3dr85]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          T: ${{ secrets.SITE_REBUILD_TOKEN }}
+        run: |
+          echo "length: ${#T}"
+          echo "prefix: ${T:0:11}"
+          case "$T" in *[[:space:]]*) echo "contains whitespace: yes";; *) echo "contains whitespace: no";; esac
+          printf 'GET repo: '; curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" https://api.github.com/repos/pimpanzee/kevinDynastyApp
+          printf 'GET workflow: '; curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" https://api.github.com/repos/pimpanzee/kevinDynastyApp/actions/workflows/pages.yml
