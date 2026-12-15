@@ -47,6 +47,16 @@ export async function dispatchRebuild(env, fetchImpl = fetch) {
 }
 
 /**
+ * First 8 hex digits of the token's SHA-256: shown on GET /history so the
+ * token the relay holds can be matched against the GitHub secret (worker.yml
+ * prints the same tag) without revealing it.
+ */
+export async function tokenTag(token) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token ?? ''));
+  return [...new Uint8Array(hash).slice(0, 4)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
  * One check: `seen` is the newest move already rebuilt for (undefined on the
  * first run, which only takes note). Returns the new state and whether a
  * rebuild is due.

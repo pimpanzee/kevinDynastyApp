@@ -26,7 +26,7 @@ import { instructions, problems, RECAP_SCHEMA, recentJokesFrom } from './writer.
 import { bbidAdds, completedTrades, correctionAlert, inactiveAlerts, INACTIVES_WINDOW_MS, injuryAlerts, injuryIndex, list, lockAlerts, playerIndex, recapAlert, tradeAlerts, waiverAlert, writtenRecapAlert } from './alerts.js';
 import { fetchInactives, fetchScoreboard, MFL_TO_ESPN } from './plays.js';
 import { newVapidKeys, sendPush } from './webpush.js';
-import { decide, dispatchRebuild, latestMove } from './siteRefresh.js';
+import { decide, dispatchRebuild, latestMove, tokenTag } from './siteRefresh.js';
 
 const WRITE_TIMEOUT_MS = 15 * 1000;
 const CHECK_TIMEOUT_MS = 10 * 1000;
@@ -685,7 +685,7 @@ export class WriteRelay {
     const before = this.getState('siteRefresh') ?? {};
     const body = await this.history.mfl(this.history.url(this.env.MFL_SEASON, 'TYPE=transactions&TRANS_TYPE=*&DAYS=3'));
     const { seen, rebuild } = decide(before.seen, latestMove(body));
-    const state = { ...before, checkedAt: Date.now() };
+    const state = { ...before, checkedAt: Date.now(), tokenTag: await tokenTag(this.env.SITE_REBUILD_TOKEN) };
     if (!rebuild) state.seen = seen;
     else {
       try {
