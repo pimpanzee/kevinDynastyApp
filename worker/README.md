@@ -139,7 +139,7 @@ Bearer, allowed website `gridlock-live.flynnliam3.workers.dev`, path prefix
 `/recap/save`, header `Authorization`, prefix `Bearer`). The task never
 sees the key; Anthropic's proxy adds it to its save request.
 
-## Site rebuild after roster moves
+## Site rebuilds (roster moves, finished weeks)
 
 The site is a static build, so rosters on the matchup, team and trade screens
 only change when **Deploy site** runs, and GitHub's hourly schedule for it
@@ -147,7 +147,11 @@ often skips hours. The 15-minute run (`src/siteRefresh.js`) reads MFL's last
 3 days of transactions and, when there is a trade, waiver or free-agent add,
 drop, IR or taxi move, auction win or commissioner roster load it hasn't
 seen, starts **Deploy site** itself. A move shows on the site within about
-20 minutes. The last check is on `GET /history` as `siteRefresh`.
+20 minutes. It also starts a rebuild once a week's last game is over (last
+kickoff + 4 h 10 min, for final scores, standings and playoff odds), at 00:05
+ET Wednesday (when Matchups moves to the next week) and after a stat
+correction. The last check, and the reason for the last rebuild, are on
+`GET /history` as `siteRefresh`.
 
 **Setup:** in GitHub, **Settings → Developer settings → Fine-grained
 tokens → Generate new token**, repository access *Only select repositories*

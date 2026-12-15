@@ -1,5 +1,6 @@
 import { getNflSchedule } from '@/lib/mfl/schedule';
 import { getPlayers, lookup } from '@/lib/mfl/players';
+import { getProjections } from '@/lib/mfl/scores';
 import { scorePoints, type Stats } from '@/lib/scoring';
 import { getSeasonTotals } from '@/lib/seasonTotals';
 import { getScoringRules, getSleeperIds, getSleeperTable } from '@/lib/stats/sleeper';
@@ -58,6 +59,16 @@ async function load(): Promise<(id: string) => number | null> {
     Promise.all(behind.map((w) => table(w, true))),
   ]);
 
+  // A player Sleeper leaves out of next week's projections altogether gets
+  // MFL's projection for it, as on the matchup screens (getProjections).
+  const nextWeek = ahead[0];
+  const skipped = nextWeek && Object.keys(aheadTables[0]).length
+    ? [...totals].filter(([id, t]) => t.gp > 0 && !aheadTables[0][sleeperIds[id]]).map(([id]) => id)
+    : [];
+  const filled = skipped.length
+    ? await getProjections(nextWeek, skipped).catch(() => new Map<string, number>())
+    : new Map<string, number>();
+
   const estimates = new Map<string, number | null>();
   for (const [id, t] of totals) {
     if (t.gp <= 0) continue;
@@ -72,7 +83,8 @@ async function load(): Promise<(id: string) => number | null> {
         .filter((p) => p > 0);
     };
     // The next week he's projected to play; else the last finished weeks.
-    const next = projected(aheadTables).slice(0, 1);
+    const fill = filled.get(id);
+    const next = fill ? [fill] : projected(aheadTables).slice(0, 1);
     const pts = next.length ? next : projected(behindTables);
     const prior = pts.length ? pts.reduce((a, b) => a + b, 0) / pts.length : null;
     estimates.set(id, blendPpg(pos, t.pts, t.gp, t.best, prior));

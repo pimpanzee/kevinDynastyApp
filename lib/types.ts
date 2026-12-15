@@ -83,6 +83,13 @@ export interface WeekView {
   /** [start, end] spans in ms while games are being played — when to poll. */
   liveWindow: Array<[number, number]> | null;
   /**
+   * While the week can go live: the league's rules, the week's Sleeper stats
+   * URL and each rostered player's [Sleeper id, position], so the browser can
+   * score players in play from live stats while MFL's live score lags
+   * (lib/live.ts withLiveStats).
+   */
+  scoring?: { rules: RuleSet; statsUrl: string; ids: Record<string, [string, string]> };
+  /**
    * Until a week is over: each franchise's starters as of the build, and every
    * rostered player flagged as unlikely to score (lib/lineupAlerts.ts).
    */

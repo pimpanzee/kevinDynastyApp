@@ -26,7 +26,7 @@ import { instructions, problems, RECAP_SCHEMA, recentJokesFrom } from './writer.
 import { bbidAdds, completedTrades, correctionAlert, inactiveAlerts, INACTIVES_WINDOW_MS, injuryAlerts, injuryIndex, list, lockAlerts, playerIndex, recapAlert, tradeAlerts, waiverAlert, writtenRecapAlert } from './alerts.js';
 import { fetchInactives, fetchScoreboard, MFL_TO_ESPN } from './plays.js';
 import { newVapidKeys, sendPush } from './webpush.js';
-import { decide, dispatchRebuild, latestMove, tokenTag } from './siteRefresh.js';
+import { decide, dispatchRebuild, dueMilestones, latestMove, tokenTag, weekMilestones } from './siteRefresh.js';
 
 const WRITE_TIMEOUT_MS = 15 * 1000;
 const CHECK_TIMEOUT_MS = 10 * 1000;
@@ -44,6 +44,9 @@ const FRANCHISE = /^\d{4}$/;
 const WEEK = /^([1-9]|1\d|2[0-2])$/;
 
 /** True when every game of an nflSchedule week has kicked off and finished. */
+/** How long after its kickoff a game is surely over (overtime and delays included), as the site counts it. */
+export const WEEK_TAIL_MS = 4 * 3600 * 1000;
+
 export function weekOver(schedule, now) {
   const games = list(schedule?.nflSchedule?.matchup);
   return games.length > 0 && games.every((g) => Number(g.kickoff) * 1000 <= now && String(g.gameSecondsRemaining) === '0');
@@ -580,6 +583,30 @@ export class WriteRelay {
    * past results into storage (history.js). Needs the week's kickoffs, which
    * the alert run keeps; read here too when nobody has alerts on.
    */
+  /**
+   * The week lineup alerts are about: MFL's own week until all its games are
+   * over (every kickoff more than WEEK_TAIL_MS ago), then the next one. The
+   * next week's kickoffs are read once and kept until MFL moves on itself.
+   */
+  async alertWeek(sched, now, shared, api) {
+    const kicks = Object.values(sched.kickoffs ?? {});
+    if (!sched.week || !kicks.length || kicks.some((t) => now - t < WEEK_TAIL_MS)) return sched;
+    let next = this.getState('schedNext');
+    if (!next || next.week !== sched.week + 1 || now - next.at > 6 * 3600 * 1000) {
+      try {
+        const body = await shared(`${api}&TYPE=nflSchedule&W=${sched.week + 1}`);
+        const kickoffs = {};
+        for (const g of list(body.nflSchedule?.matchup)) for (const t of list(g.team)) kickoffs[t.id] = Number(g.kickoff) * 1000;
+        if (!Object.keys(kickoffs).length) return sched; // season over
+        next = { week: sched.week + 1, kickoffs, at: now };
+        this.setState('schedNext', next);
+      } catch {
+        return sched;
+      }
+    }
+    return next;
+  }
+
   async fillHistory() {
     const now = Date.now();
     // The last run's outcome is served with /history, so a stalled backfill can be seen.
@@ -596,6 +623,8 @@ export class WriteRelay {
       this.setState('historyFill', { at: now, reads: r.reads, done: r.done });
       let sent = [];
       if (r.corrections.length) {
+        // The site's results, standings and odds are a build: rebuild it (siteRefresh).
+        this.setState('correctionPending', now);
         try {
           sent = await this.correctionAlerts(r.corrections);
         } catch (e) {
@@ -684,16 +713,26 @@ export class WriteRelay {
     if (!this.env.SITE_REBUILD_TOKEN) return { skipped: 'no-token' };
     const before = this.getState('siteRefresh') ?? {};
     const body = await this.history.mfl(this.history.url(this.env.MFL_SEASON, 'TYPE=transactions&TRANS_TYPE=*&DAYS=3'));
-    const { seen, rebuild } = decide(before.seen, latestMove(body));
-    const state = { ...before, checkedAt: Date.now(), tokenTag: await tokenTag(this.env.SITE_REBUILD_TOKEN) };
-    if (!rebuild) state.seen = seen;
-    else {
+    const { seen, rebuild: moved } = decide(before.seen, latestMove(body));
+    // A finished week (last game over, then Matchups' Wednesday switch) and
+    // stat corrections also change what the static screens show.
+    const now = Date.now();
+    const sched = this.getState('sched');
+    const weeks = dueMilestones({ known: before.milestones, done: before.milestonesDone }, weekMilestones(sched?.kickoffs), now);
+    const corrected = !!this.getState('correctionPending');
+    const reasons = [moved && 'roster move', weeks.due.length && 'week over', corrected && 'stat correction'].filter(Boolean);
+    const state = { ...before, checkedAt: now, milestones: weeks.known, tokenTag: await tokenTag(this.env.SITE_REBUILD_TOKEN) };
+    if (!moved) state.seen = seen;
+    if (!weeks.due.length) state.milestonesDone = weeks.done;
+    if (reasons.length) {
       try {
         await dispatchRebuild(this.env);
-        // Only marked seen once GitHub took it, so a failed start retries next run.
-        Object.assign(state, { seen, rebuiltAt: Date.now(), error: undefined });
+        // Only marked done once GitHub took it, so a failed start retries next run.
+        Object.assign(state, { seen, milestonesDone: weeks.done, rebuiltAt: now, reason: reasons.join(', '), error: undefined });
+        if (corrected) this.setState('correctionPending', undefined);
       } catch (e) {
         state.error = e.message;
+        state.milestones = [...weeks.due, ...weeks.known];
       }
     }
     this.setState('siteRefresh', state);
@@ -1279,7 +1318,11 @@ export class WriteRelay {
       info = { minStarters: Number(String(body.league?.starters?.count ?? '0').split('-')[0]) || 0, franchises, at: now };
       this.setState('league', info);
     }
-    const { week, kickoffs } = sched;
+    // MFL keeps calling a finished week "current" for days (into Wednesday or
+    // later), which would leave lineup alerts on a week nobody can change.
+    // Once every game of MFL's week is over, alert on the next one, as /mine
+    // does for the lineup screen.
+    const { week, kickoffs } = await this.alertWeek(sched, now, shared, api);
     // DETAILS=1 for each player's ESPN id (the inactives check).
     const names = async (ids) => (ids.length ? playerIndex(await shared(`${api}&TYPE=players&DETAILS=1&PLAYERS=${[...new Set(ids)].sort().join(',')}`)) : {});
 

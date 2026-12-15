@@ -371,7 +371,24 @@ export async function getWeekView(week: number | undefined, nowOverride?: string
     weeks: weekOptions(ctx, await weekNotes(ctx)),
     simulatedAt: ctx.simulatedAt,
     liveWindow: pollWindow,
+    scoring: pollWindow ? await listScoring(target, allPlayerIds, ctx) : undefined,
   };
+}
+
+/**
+ * What the browser needs to score live stats on the list screen: rules, the
+ * stats URL and [Sleeper id, position] per rostered player. Optional: without
+ * Sleeper the list shows MFL's live scores alone.
+ */
+async function listScoring(week: number, playerIds: string[], ctx: Context): Promise<WeekView['scoring']> {
+  try {
+    const [rules, allIds] = await Promise.all([getScoringRules(), getSleeperIds()]);
+    const ids: Record<string, [string, string]> = {};
+    for (const id of playerIds) if (allIds[id]) ids[id] = [allIds[id], lookup(ctx.players, id).position];
+    return { rules, statsUrl: sleeperStatsUrl(week), ids };
+  } catch {
+    return undefined;
+  }
 }
 
 /** The user's own result in each recent week, for the picker's right column. */

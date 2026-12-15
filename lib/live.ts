@@ -94,6 +94,36 @@ function scoreMatchup(home: SideView, away: SideView, live: LiveData) {
   return { h, a, decided, left, bar: decided ? scoreBar(h.live, a.live) : barWidth(h.view.win) };
 }
 
+/**
+ * The relay's liveScoring with each player whose game is on rescored from
+ * Sleeper's live stats, and his team's score moved by the difference. MFL's
+ * live score can trail a play by minutes; the stats are fresher and, scored
+ * with the league's rules, agree with MFL once a game is final. Finished
+ * (and unstarted) players keep MFL's number. The matchups list uses this so
+ * it tracks the detail screen (applyStatsToDetail does the same there).
+ */
+export function withLiveStats<T extends LiveData>(live: T, scoring: WeekView['scoring'], stats: Record<string, Stats> | null): T {
+  if (!scoring || !stats) return live;
+  const franchises: Record<string, LiveFranchise> = {};
+  for (const [fid, f] of Object.entries(live.franchises)) {
+    let score = f.score;
+    const players = { ...f.players };
+    for (const [id, [pts, starter, secs]] of Object.entries(f.players)) {
+      if (secs <= 0 || secs >= GAME_SECONDS) continue;
+      const [sid, position] = scoring.ids[id] ?? [];
+      const s = sid ? trimStats(stats[sid]) : {};
+      if (!sid || !Object.keys(s).length) continue;
+      const fresh = scorePoints(position, s, scoring.rules);
+      const delta = round2(fresh - pts);
+      if (!delta) continue;
+      players[id] = [fresh, starter, secs];
+      if (starter) score = round2(score + delta);
+    }
+    franchises[fid] = { ...f, score, players };
+  }
+  return { ...live, franchises };
+}
+
 export function applyLiveToWeek(view: WeekView, live: LiveData): WeekView {
   if (live.week !== view.week) return view;
   let myYtp = 0;

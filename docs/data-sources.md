@@ -9,7 +9,7 @@ There are four ways data reaches a screen:
 
 | Path | Who fetches | When | Where in the code |
 |---|---|---|---|
-| **Build** | The site build (`next build`) | Every push to `main`, GitHub's hourly cron (`17 * * * *`, often skipped), manual runs, and the relay's rebuild after a roster move | `lib/mfl/*`, `lib/stats/*`, `lib/*.ts` |
+| **Build** | The site build (`next build`) | Every push to `main`, GitHub's hourly cron (`17 * * * *`, often skipped), manual runs, and the relay's rebuilds (after a roster move, when a week's last game is over, at the Wednesday Matchups switch, after a stat correction) | `lib/mfl/*`, `lib/stats/*`, `lib/*.ts` |
 | **Relay** | The Cloudflare Worker in `worker/`, called by the browser | On request, with its own caches | `worker/src/index.js`, `worker/src/relay.js` |
 | **Browser direct** | The browser, straight from a public API that allows cross-origin reads | Polled while games are on | `lib/useLive.ts`, `lib/nflGames.ts`, `lib/nflDrives.ts` |
 | **Relay cron** | The Worker's scheduled run | Every 15 minutes, plus a daily run at 14:23 UTC | `worker/src/alerts.js`, `history.js`, `siteRefresh.js` |
@@ -31,12 +31,14 @@ the two agree to the hundredth once a game is final.
 | Week state | Score shown | Source |
 |---|---|---|
 | Before kickoff | Projected total of the starters | Projections (see below), built |
-| Games on | MFL live score | Relay `/live` → MFL `liveScoring`, every 60 s while a game is on, every 2 min between games |
+| Games on | MFL live score, with players in play rescored from Sleeper's live stats | Relay `/live` → MFL `liveScoring`, every 60 s while a game is on, every 2 min between games; Sleeper stats every 2 min |
 | Week over | MFL final score | Build: MFL `weeklyResults` |
 
-The list **only ever shows MFL's points**. It does not use Sleeper stats, so
-during a game it can trail the matchup detail screen by a few minutes when
-MFL is slow to post a play (PR #82 left this as is).
+During games the list applies the same rule as the detail screen
+(`withLiveStats` in `lib/live.ts`): a starter whose game is on is scored from
+Sleeper's live stats, and his team's score, live projection and win odds move
+by the difference from MFL. Finished and unstarted players keep MFL's number,
+so the list and the detail screen show the same totals.
 
 ### Matchup detail (`/matchups/<week>/<n>/`)
 
@@ -90,10 +92,12 @@ pause when the tab is hidden and re-read when it becomes visible.
 Used by: matchup list and detail (pre-game totals, live projection, win
 odds), lineup alerts ("NO PROJ"), playoff odds, and the widget.
 
-**Not** used by the Players tab or the Set lineup / Manage roster screens:
-those read Sleeper's projections table directly (`lib/players.ts`,
-`lib/lineupProps.ts`), so a player Sleeper skips shows no projection there
-(no MFL fallback).
+The Players tab and the Set lineup / Manage roster screens read Sleeper's
+projections table directly (they also show the projected stat line), then
+fill in **rostered** players Sleeper skips from `getProjections`, so they show
+the same number as matchups. A free agent Sleeper skips shows no projection.
+Contract value fills the next week's projection the same way
+(`lib/ppgEstimate.ts`).
 
 The live projection during a game is points so far plus the pre-game
 projection times the share of the game left (MFL's `gameSecondsRemaining`
@@ -126,9 +130,9 @@ from `/live`).
 - Cap: rosters' salaries (taxi excluded) plus MFL `salaryAdjustments`.
 - Draft picks: MFL `futureDraftPicks`.
 - PPG: summed MFL points of finished weeks over games played.
-- Contract value: PPG blended with Sleeper's projection for the player's
-  next projected week, scored with league rules (`lib/ppgEstimate.ts`,
-  `lib/contractValue.ts`). It uses Sleeper's table directly, so no MFL fallback.
+- Contract value: PPG blended with the player's next projected week
+  (Sleeper, scored with league rules, MFL for players Sleeper skips)
+  (`lib/ppgEstimate.ts`, `lib/contractValue.ts`).
 
 ### Set lineup, Manage roster, Waivers, Trades (signed in)
 
@@ -166,7 +170,7 @@ don't wait for a rebuild:
 - Who owns whom: MFL `rosters`. Byes: MFL `nflByeWeeks`.
 - Stat lines (last week, season, game log): Sleeper stats tables.
 - Points: MFL `playerScores`.
-- Projection: Sleeper projections only (see above).
+- Projection: Sleeper projections, MFL for rostered players Sleeper skips (see above).
 - News: relay `/news` → ESPN fantasy news, cached 10 min at the edge (the card
   falls back to ESPN directly without a relay).
 - Headshots: Sleeper CDN.
@@ -177,7 +181,9 @@ All in `worker/src/alerts.js`, reading MFL with the first signed-in owner's
 login for league-wide data and each owner's own login for private data:
 
 - Lineup lock and injuries: MFL `liveScoring`, `injuries`, `nflSchedule`
-  (kickoffs re-read every 6 h).
+  (kickoffs re-read every 6 h). MFL calls a finished week "current" for days,
+  so once every game of its week is 4 hours past kickoff, the alerts move to
+  the next week (`alertWeek` in `relay.js`), as `/mine` does.
 - Game-day inactives: ESPN game rosters (`worker/src/plays.js`), only for teams
   kicking off soon.
 - Waiver results: MFL `pendingWaivers` diffed against the last run, plus
@@ -204,7 +210,7 @@ play-by-play for key plays (re-read every 2 min for games in progress).
 | Build cache, live data (live week results, projections, `projectedScores`) | 60 s |
 | Any short entry during a build | Stretched to 20 min so build processes share it, and never reused by a later build run |
 | Build cache, MFL injuries | 1 h |
-| Site build | Push to `main`, hourly cron (GitHub skips hours), relay rebuild within 15 min of a roster move, manual |
+| Site build | Push to `main`, hourly cron (GitHub skips hours), manual, and relay rebuilds (`worker/src/siteRefresh.js`) within 15 min of: a roster move, a week's last kickoff + 4 h 10 min (results, standings, playoff odds, rankings), 00:05 ET Wednesday (Matchups moves to the next week), a stat correction |
 | Relay `/live` MFL `liveScoring` | One shared copy, refreshed at most every 90 s (`CACHE_SECONDS`); last good copy served "stale" on errors; 2 min backoff after a 429 |
 | Browser poll of relay `/live` | 60 s during game windows, 2 min otherwise, until the week is over |
 | Browser poll of Sleeper stats / scores | 2 min during game windows |
