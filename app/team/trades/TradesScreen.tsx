@@ -6,10 +6,12 @@ import PhoneFrame from '@/components/PhoneFrame';
 import TeamLink from '@/components/league/TeamLink';
 import SectionHead from '@/components/team/SectionHead';
 import { DISPLAY } from '@/components/team/format';
+import RosterWarning from '@/components/RosterWarning';
 import TradeSides from '@/components/trade/TradeSides';
 import { useMyTeam } from '@/lib/myTeam';
 import { getTrades, isError, useCanMove, write, type PendingTrade, SIGNED_OUT } from '@/lib/relay';
-import { assetIndex, pickName, type TradeAsset } from '@/lib/trade';
+import { rosterIssues } from '@/lib/rosterCheck';
+import { assetIndex, pickName, retainedFromNote, rosterAfterTrade, salaryAfter, type TradeAsset } from '@/lib/trade';
 import type { TeamsData } from '@/lib/types';
 
 const back = <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></svg>;
@@ -29,6 +31,7 @@ export default function TradesScreen({ data }: { data: TeamsData }) {
   const [notice, setNotice] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const index = useMemo(() => assetIndex(data), [data]);
   const name = (id: string) => data.teams.find((t) => t.id === id)?.name ?? `Team ${id}`;
+  const me = data.teams.find((t) => t.id === mine);
 
   const load = useCallback(async () => {
     const r = await getTrades();
@@ -84,6 +87,11 @@ export default function TradesScreen({ data }: { data: TeamsData }) {
         </div>
         <TradeSides out={out} inn={inn} />
         {t.comments && <div style={{ margin: '0 12px 10px 16px', font: '500 12.5px/1.4 var(--font-body)', color: 'var(--ink-2)' }}>&ldquo;{t.comments}&rdquo;</div>}
+        {asking === 'accept' && me && (
+          <RosterWarning title="IF YOU ACCEPT" style={{ margin: '0 12px 10px' }}
+            issues={rosterIssues(rosterAfterTrade(me, out, inn, salaryAfter(me.used, out, inn, retainedFromNote(t.comments, [...out, ...inn]))), { cap: data.cap, limits: data.limits, lineup: data.lineup })}
+            footer="You can still accept. Line up a drop or another move before kickoff if you need to." />
+        )}
         <div style={{ display: 'grid', gridTemplateColumns: asking || isSent ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))', gap: 8, padding: '10px 12px 12px', borderTop: '1px solid var(--line)' }}>
           {asking ? (
             <>

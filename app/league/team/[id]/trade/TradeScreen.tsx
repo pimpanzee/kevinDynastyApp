@@ -9,10 +9,12 @@ import { posColor } from '@/components/pos';
 import { DISPLAY, money } from '@/components/team/format';
 import { useMyTeam } from '@/lib/myTeam';
 import { isError, useCanMove, write, SIGNED_OUT } from '@/lib/relay';
+import RosterWarning from '@/components/RosterWarning';
 import TradeImpact from '@/components/trade/TradeImpact';
 import TradeSides from '@/components/trade/TradeSides';
 import type { TitleEquity } from '@/lib/mfl/playoffOdds';
-import { canRetain, retainedAmount, retentionNote, salaryAfter, tradeAssets, type TradeAsset } from '@/lib/trade';
+import { rosterIssues } from '@/lib/rosterCheck';
+import { canRetain, retainedAmount, retentionNote, rosterAfterTrade, salaryAfter, tradeAssets, type TradeAsset } from '@/lib/trade';
 import type { TeamsData, TeamView } from '@/lib/types';
 
 type View = 'build' | 'review' | 'sent';
@@ -132,6 +134,9 @@ export default function TradeScreen({ data, teamId, equity }: { data: TeamsData;
         <Top title="REVIEW TRADE" left={<button type="button" onClick={() => setView('build')} style={{ ...backLink, border: 0, background: 'none', cursor: 'pointer' }}>{back}EDIT</button>} />
         <div style={{ flex: 1, overflow: 'auto' }}>
           <TradeSides out={out} inn={inn} retained={retainedBy} style={{ background: 'var(--bg-100)', borderBottom: '1px solid var(--edge)' }} />
+          <RosterWarning title="YOUR ROSTER AFTER THIS TRADE" style={{ margin: '12px 16px 0' }}
+            issues={rosterIssues(rosterAfterTrade(me, out, inn, mySalary), { cap: data.cap, limits: data.limits, lineup: data.lineup })}
+            footer="You can still send it. Plan drops or another deal before kickoff." />
           <Retention out={out} inn={inn} retained={retained} onToggle={(a) => setRetain((r) => (r.includes(a.key) ? r.filter((k) => k !== a.key) : [...r, a.key]))} />
           <div style={{ margin: '12px 16px 0', border: '1px solid var(--line)', borderRadius: 4 }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px 64px', alignItems: 'center', height: 28, padding: '0 12px', borderBottom: '1px solid var(--line)', font: DISPLAY(10), letterSpacing: '.1em', color: 'var(--ink-3)' }}>
