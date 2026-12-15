@@ -85,3 +85,29 @@ export function retentionNote(parts: { team: string; asset: TradeAsset }[], fmt:
   if (!parts.length) return '';
   return `30% retained: ${parts.map((p) => `${p.team} keeps ${fmt(retainedAmount(p.asset))} of ${p.asset.name}`).join('; ')}.`;
 }
+
+/**
+ * Your roster after a trade, for the soft roster check: active players you
+ * keep plus active players you get (IR and taxi players keep their spot).
+ */
+export function rosterAfterTrade(me: TeamView, out: TradeAsset[], inn: TradeAsset[], capUsed: number) {
+  const gone = new Set(out.map((a) => a.key));
+  return {
+    activePos: [
+      ...me.roster.filter((p) => p.slot === 'ACTIVE' && !gone.has(p.id)).map((p) => p.pos),
+      ...inn.filter((a) => a.active).map((a) => a.pos),
+    ],
+    capUsed,
+  };
+}
+
+/**
+ * Retention written into an offer's note by this app ("30% retained: Shit-Hawks
+ * keeps $12.00 of Ja'Marr Chase; …"), as the keys of the retained players.
+ * Offers made on MFL's own site carry none.
+ */
+export function retainedFromNote(comments: string | undefined, assets: TradeAsset[]): Set<string> {
+  const line = /30% retained: [^]*/.exec(comments ?? '')?.[0];
+  if (!line) return new Set();
+  return new Set(assets.filter((a) => canRetain(a) && new RegExp(` keeps \\$[\\d,.]+ of ${a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:;|\\.)`).test(line)).map((a) => a.key));
+}

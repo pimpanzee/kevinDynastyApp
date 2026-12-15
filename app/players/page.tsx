@@ -9,5 +9,5 @@ import PlayersScreen from './PlayersScreen';
 export default async function PlayersPage() {
   const data = await getTeamsData();
   const adj = Object.fromEntries(data.teams.map((t) => [t.id, t.adj]));
-  return <PlayersScreen rules={{ cap: data.cap, limits: data.limits, adj }} />;
+  return <PlayersScreen rules={{ cap: data.cap, limits: data.limits, lineup: data.lineup, adj }} />;
 }
