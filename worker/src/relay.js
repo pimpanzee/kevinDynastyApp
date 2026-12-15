@@ -621,7 +621,7 @@ export class WriteRelay {
     const stored = Object.keys(info?.weeks ?? {}).map(Number);
     const week = weekParam ? Number(weekParam) : Math.max(0, ...stored);
     if (!stored.includes(week)) return { error: `Week ${week} isn't stored yet`, status: 404 };
-    const key = `facts:${season}:${week}`;
+    const key = `facts2:${season}:${week}`;
     const cached = this.getState(key);
     if (cached && Date.now() - cached.at < 6 * 3600 * 1000) return cached.facts;
 
@@ -761,23 +761,63 @@ export class WriteRelay {
       if (playing.length) out.playing = playing;
     });
     await tryRead(async () => {
-      const key = `league:${season}`;
-      let l = this.getState(key);
-      if (!l || Date.now() - l.at > 24 * 3600 * 1000) {
-        const [rosters, league] = [await this.history.mfl(this.history.url(season, 'TYPE=rosters')), await this.history.mfl(this.history.url(season, 'TYPE=league'))];
-        const salaries = {};
-        for (const f of list(rosters.rosters?.franchise)) for (const p of list(f.player)) if (p.salary) salaries[p.id] = Number(p.salary);
-        const limits = {};
-        for (const p of list(league.league?.starters?.position)) {
-          const [min, max = min] = String(p.limit).split('-').map(Number);
-          limits[p.name] = [min, max];
-        }
-        l = { at: Date.now(), salaries, limits };
-        this.setState(key, l);
-      }
+      const l = await this.leagueShape(season);
       out.salaries = l.salaries;
       if (Object.keys(l.limits).length) out.limits = l.limits;
+      Object.assign(out, { vp: l.vp, divisionOf: l.divisionOf, divisionNames: l.divisionNames });
     });
+    // Each week's best possible score, as MFL works it out, for the power rankings.
+    await tryRead(async () => { out.optPts = await this.optPoints(season, week); });
+    return out;
+  }
+
+  /**
+   * Salaries, lineup limits, victory point rules and each team's division and
+   * conference, read from MFL and kept a day.
+   */
+  async leagueShape(season) {
+    const key = `league2:${season}`;
+    let l = this.getState(key);
+    if (!l || Date.now() - l.at > 24 * 3600 * 1000) {
+      const [rosters, body] = [await this.history.mfl(this.history.url(season, 'TYPE=rosters')), await this.history.mfl(this.history.url(season, 'TYPE=league'))];
+      const lg = body.league ?? {};
+      const salaries = {};
+      for (const f of list(rosters.rosters?.franchise)) for (const p of list(f.player)) if (p.salary) salaries[p.id] = Number(p.salary);
+      const limits = {};
+      for (const p of list(lg.starters?.position)) {
+        const [min, max = min] = String(p.limit).split('-').map(Number);
+        limits[p.name] = [min, max];
+      }
+      const confOf = {}, divisionNames = {}, divisionOf = {};
+      for (const d of list(lg.divisions?.division)) { confOf[d.id] = d.conference; divisionNames[d.id] = String(d.name ?? '').trim(); }
+      for (const f of list(lg.franchises?.franchise)) if (f.division != null) divisionOf[f.id] = { division: String(f.division), conference: confOf[f.division] ?? null };
+      const n = (v, d) => (v === undefined || v === '' ? d : Number(v));
+      const vp = /VICTORY_POINTS/.test(lg.standingsSort ?? '') ? {
+        win: n(lg.victoryPointsWin, 1), tie: n(lg.victoryPointsTie, 0),
+        buckets: String(lg.victoryPointsBuckets ?? '').trim().split(/\s+/).filter(Boolean).map(Number),
+        start: n(lg.victoryPointsStartWeek, 1), end: n(lg.victoryPointsEndWeek, Number(lg.lastRegularSeasonWeek) || 14),
+      } : null;
+      l = { at: Date.now(), salaries, limits, vp, divisionOf, divisionNames };
+      this.setState(key, l);
+    }
+    return l;
+  }
+
+  /** MFL's optimal-lineup points per team for weeks 1..week: { week: { fid: pts } }. Finished weeks are kept. */
+  async optPoints(season, week) {
+    const out = {};
+    for (let w = 1; w <= week; w += 1) {
+      const key = `opt:${season}:${w}`;
+      let got = this.getState(key);
+      if (!got || (w === week && Date.now() - got.at > 6 * 3600 * 1000)) {
+        const body = await this.history.mfl(this.history.url(season, `TYPE=weeklyResults&W=${w}`));
+        const pts = {};
+        for (const m of list(body.weeklyResults?.matchup)) for (const f of list(m.franchise)) if (f.opt_pts != null) pts[f.id] = Number(f.opt_pts);
+        got = { at: Date.now(), pts };
+        this.setState(key, got);
+      }
+      out[w] = got.pts;
+    }
     return out;
   }
 
@@ -809,6 +849,8 @@ export class WriteRelay {
     if (!stored.includes(week)) return { error: `Week ${week} isn't stored yet`, status: 404 };
     const { games } = this.history.summary();
     const teams = this.history.teams(season);
+    let league = {};
+    try { league = await this.leagueShape(season); } catch { /* the plain top-6 playoff line */ }
     const allMoves = [];
     for (let w = 1; w <= week; w += 1) allMoves.push(await this.moves(season, w, latest));
     const players = await this.playerNames(season, allMoves.flatMap((m) => [
@@ -817,7 +859,7 @@ export class WriteRelay {
     ]));
     let ledger = [];
     for (let w = 1; w <= week; w += 1) {
-      ledger = stepLedger(ledger, { season, week: w, games, teams, moves: allMoves[w - 1], names: info.names, players, regEnd: info.regEnd });
+      ledger = stepLedger(ledger, { season, week: w, games, teams, moves: allMoves[w - 1], names: info.names, players, regEnd: info.regEnd, league });
       if (w !== skipAiWeek) ledger = applyChanges(ledger, w, this.getState(`ledgerAi:${season}:${w}`));
     }
     return { season, week, forWriter: ledgerForWriter(ledger, week, info.names), ledger };
