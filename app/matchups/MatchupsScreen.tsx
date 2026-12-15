@@ -14,7 +14,7 @@ import { barWidth } from '@/lib/format';
 import { applyLineupsToWeek, applyLiveToWeek, startersOf } from '@/lib/live';
 import { startersWithIssues } from '@/lib/lineupAlerts';
 import { mineOnLeft, personalizeWeek, useMyTeam } from '@/lib/myTeam';
-import type { MatchupView, Phase, SideView, WeekView } from '@/lib/types';
+import type { MatchupView, Phase, PlayoffView, SideView, WeekView } from '@/lib/types';
 import { useLive } from '@/lib/useLive';
 
 type GameState = 'future' | 'active' | 'past';
@@ -70,9 +70,12 @@ export default function MatchupsScreen({ view: built }: { view: WeekView }) {
   };
 
   const first = view.matchups[0];
+  const playoff = view.playoff;
+  // In the playoffs you may have a bye or be out: then every game is a plain row.
+  const lead = playoff && !first?.isMine ? undefined : first;
   // Your matchup always has you on the left, home or away.
-  const mine = first?.isMine ? mineOnLeft(first, team) : first;
-  const rest = view.matchups.slice(1);
+  const mine = lead?.isMine ? mineOnLeft(lead, team) : lead;
+  const rest = lead ? view.matchups.slice(1) : view.matchups;
 
   // Arriving from a matchup page's week picker on your own game: open yours in this week.
   useEffect(() => {
@@ -91,21 +94,74 @@ export default function MatchupsScreen({ view: built }: { view: WeekView }) {
         {mine && <MyCard m={mine} state={gameState(view.phase, mine)} href={`/matchups/${view.week}/${mine.index}/`} flush alerts={mine.isMine ? alerts.length : 0} />}
         {live?.started && view.phase === 'live' && view.matchups.some((m) => !m.final) && <LiveStamp fetchedAt={live.fetchedAt} stale={live.stale} />}
 
-        <MedianRace view={view} />
+        {playoff?.waitingOnMfl && <WaitingOnMfl projected={playoff.projected && view.matchups.length > 0} />}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 32, padding: '0 16px', borderBottom: '1px solid var(--edge)', marginTop: 8 }}>
-          <span aria-hidden style={{ width: 6, height: 12, background: 'var(--volt)', transform: 'skewX(-12deg)' }} />
-          <span style={{ font: DISPLAY(12), letterSpacing: '.12em' }}>AROUND THE LEAGUE</span>
-        </div>
+        {!playoff && <MedianRace view={view} />}
+
+        <SectionHead label={playoff ? `PLAYOFFS · ${playoff.round}` : 'AROUND THE LEAGUE'} />
 
         {rest.map((m) => (
           <GameRow key={m.index} m={m} state={gameState(view.phase, m)} href={`/matchups/${view.week}/${m.index}/`} />
         ))}
+        {playoff && <PlayoffExtras p={playoff} />}
       </div>
 
       <BottomNav />
     </PhoneFrame>
   );
+}
+
+function SectionHead({ label }: { label: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 32, padding: '0 16px', borderBottom: '1px solid var(--edge)', marginTop: 8 }}>
+      <span aria-hidden style={{ width: 6, height: 12, background: 'var(--volt)', transform: 'skewX(-12deg)' }} />
+      <span style={{ font: DISPLAY(12), letterSpacing: '.12em' }}>{label}</span>
+    </div>
+  );
+}
+
+/** MFL has no games for this playoff week until the commissioner seeds the bracket. */
+function WaitingOnMfl({ projected }: { projected: boolean }) {
+  return (
+    <div role="note" style={{ margin: '12px 16px 0', padding: '10px 12px', border: '1px solid var(--edge)', borderLeft: '3px solid var(--ink-3)', background: 'var(--bg-100)' }}>
+      <div style={{ font: DISPLAY(11), letterSpacing: '.12em', color: 'var(--ink-2)' }}>WAITING ON MFL</div>
+      <div style={{ font: '500 12px/1.4 var(--font-body)', color: 'var(--ink-2)', marginTop: 4 }}>
+        {projected
+          ? 'The commish hasn\u2019t seeded the playoff bracket on MFL yet. These pairings come from the final standings and league tiebreakers.'
+          : 'The commish hasn\u2019t seeded the playoff bracket on MFL yet.'}
+      </div>
+    </div>
+  );
+}
+
+/** Byes and games still waiting on an earlier round. */
+function PlayoffExtras({ p }: { p: PlayoffView }) {
+  const label = { font: DISPLAY(10), letterSpacing: '.12em', color: 'var(--ink-3)' } as const;
+  return (
+    <>
+      {p.pending.map((g, i) => (
+        <div key={`p${i}`} style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>
+          {g.bracket && <div style={{ ...label, marginBottom: 6 }}>{g.bracket.toUpperCase()}</div>}
+          <div style={{ font: '600 14px/1.3 var(--font-body)', color: 'var(--ink)' }}>{g.home}</div>
+          <div style={{ font: '500 12px/1.3 var(--font-body)', color: 'var(--ink-3)', margin: '2px 0' }}>vs</div>
+          <div style={{ font: '600 14px/1.3 var(--font-body)', color: 'var(--ink)' }}>{g.away}</div>
+        </div>
+      ))}
+      {p.byes.map((t) => (
+        <div key={t.franchiseId} style={{ display: 'grid', gridTemplateColumns: '28px 1fr auto', alignItems: 'center', gap: 10, minHeight: 36, padding: '8px 16px 9px', borderBottom: '1px solid var(--line)' }}>
+          <TeamAvatar name={t.name} icon={t.icon ?? null} size={28} />
+          <div style={{ font: '600 14px/1.2 var(--font-body)', color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {t.seed != null && <Seed n={t.seed} />}{t.name}
+          </div>
+          <span style={label}>BYE</span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Seed({ n }: { n: number }) {
+  return <span style={{ font: DISPLAY(12, 800), color: 'var(--ink-3)', marginRight: 6, fontVariantNumeric: 'tabular-nums' }}>{n}</span>;
 }
 
 /**
@@ -131,7 +187,7 @@ function MyCard({ m, state, href, flush, alerts }: { m: MatchupView; state: Game
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexDirection: right ? 'row-reverse' : 'row', textAlign: right ? 'right' : 'left' }}>
       <TeamAvatar name={side.name} icon={side.icon ?? null} size={30} mine={mineChip} />
       <div style={{ minWidth: 0 }}>
-        <div style={{ font: DISPLAY(17), letterSpacing: '.04em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: right ? oppTone === 'var(--ink-3)' ? 'var(--ink)' : oppTone : 'var(--ink)' }}>{side.name.toUpperCase()}</div>
+        <div style={{ font: DISPLAY(17), letterSpacing: '.04em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: right ? oppTone === 'var(--ink-3)' ? 'var(--ink)' : oppTone : 'var(--ink)' }}>{side.seed != null && <Seed n={side.seed} />}{side.name.toUpperCase()}</div>
         <div style={{ font: '500 11px/1.2 var(--font-body)', color: 'var(--ink-3)', marginTop: 3, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{state === 'past' ? recordOnly(side.meta) : side.meta}</div>
       </div>
     </div>
@@ -188,7 +244,7 @@ function GameRow({ m, state, href }: { m: MatchupView; state: GameState; href: s
       <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr auto', alignItems: 'center', gap: 10, minHeight: 36 }}>
         <TeamAvatar name={side.name} icon={side.icon ?? null} size={28} />
         <div style={{ minWidth: 0 }}>
-          <div style={{ font: '600 14px/1.2 var(--font-body)', color: tone, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{side.name}</div>
+          <div style={{ font: '600 14px/1.2 var(--font-body)', color: tone, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{side.seed != null && <Seed n={side.seed} />}{side.name}</div>
           <div style={{ font: '500 11px/1.2 var(--font-body)', color: 'var(--ink-3)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{state === 'active' ? side.meta : recordOnly(side.meta)}</div>
         </div>
         <div style={{ textAlign: 'right' }}>

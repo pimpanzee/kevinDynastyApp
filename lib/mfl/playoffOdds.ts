@@ -288,7 +288,7 @@ function draws(model: Model, sims: number): Float64Array {
 }
 
 /** Play the rest of the season `sims` times. `shift` adds points to a team's expected score every week still to play. */
-function simulate(model: Model, z: Float64Array, sims: number, shift?: number[]): Tally {
+function simulate(model: Model, z: Float64Array, sims: number, shift?: number[], seedsOut?: number[][]): Tally {
   const { n, ids, startWeek, lastReg, firstOpen, lastWeek, played, mean, leagueMean, spread, pairs, div, conf, vp, bracket, openingSeeds, confFormat } = model;
   const weeks = Math.max(0, lastWeek - firstOpen + 1);
   const zeros = () => new Array(n).fill(0);
@@ -394,6 +394,7 @@ function simulate(model: Model, z: Float64Array, sims: number, shift?: number[])
       const winners = [...divWinner.values()].sort(better);
       seeds = [...winners, ...order.filter((i) => !winners.includes(i)).sort(wcBetter)].slice(0, bracket.teams);
     }
+    seedsOut?.push(seeds);
     const winnerSet = new Set(divWinner.values());
     seeds.forEach((i, k) => {
       tally.playoffs[i]++;
@@ -452,6 +453,21 @@ export async function computePlayoffOdds(league: League, completed: number): Pro
       avgFinal: t.final[i] / SIMS,
     })),
   };
+}
+
+/**
+ * The playoff seeds by the league's rule book, best first (franchise ids),
+ * once every regular-season week has been played; null before that. This is
+ * the same seeding the odds use, run once on the real results, so it is what
+ * the commissioner should enter on MFL's Seed Playoff Teams screen.
+ */
+export async function playoffSeeds(league: League, completed: number): Promise<string[] | null> {
+  const model = await prepare(league, completed);
+  if (!model || model.firstOpen <= model.lastReg) return null;
+  const out: number[][] = [];
+  simulate(model, draws(model, 1), 1, undefined, out);
+  const seeds = out[0];
+  return seeds && seeds.every((i) => i !== undefined) ? seeds.map((i) => model.ids[i]) : null;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { FRANCHISE_ID, GAME_DURATION_MS, SEASON } from '@/lib/config';
 import { barWidth, fmtMoney, fmtScore, scoreBar, shareLeft, winPct } from '@/lib/format';
 import type {
-  BoxPlayerView, BoxRowView, MatchupDetailView, MatchupView, Phase,
+  BoxPlayerView, BoxRowView, MatchupDetailView, MatchupView, Phase, PlayoffTeamView, PlayoffView,
   SideView, StandingsView, WeekOption, WeekView,
 } from '@/lib/types';
 import { formatClock, formatKickoff, isSimulated, resolveNow } from './clock';
@@ -17,6 +17,7 @@ import { getProjections, getSeasonPoints } from './scores';
 import { scoreBreakdown, statLine, type Breakdown, type RuleSet, type Stats } from '@/lib/scoring';
 import { getScoringRules, getSleeperIds, getWeekStats, sleeperScoresUrl, sleeperStatsUrl } from '@/lib/stats/sleeper';
 import { computePlayoffOdds } from './playoffOdds';
+import { getPlayoffWeek, playoffPairs } from './playoffBracket';
 import { computeStandings, gamesBack, sortDivision, vpBack, type StandingsRow } from './standings';
 
 /**
@@ -206,7 +207,9 @@ export async function getWeekView(week: number | undefined, nowOverride?: string
     getRosters(SEASON, target),
   ]);
 
-  const pairs = schedule.get(target) ?? [];
+  // A playoff week has no games on MFL until the commissioner seeds the bracket.
+  const playoffWeek = await getPlayoffWeek(ctx.league, ctx.completed, target, schedule.get(target) ?? []);
+  const pairs = playoffPairs(schedule.get(target) ?? [], playoffWeek);
   // Before kickoff MFL's box scores hold just the submitted lineups.
   const boxes = await getWeeklyResults(target, phase === 'final');
   const results = phase === 'pre' ? null : boxes;
@@ -287,6 +290,10 @@ export async function getWeekView(week: number | undefined, nowOverride?: string
     if (pollWindow) {
       home.view.projections = projectionMap(pair.franchiseIds[0], rosters, projections);
       away.view.projections = projectionMap(pair.franchiseIds[1], rosters, projections);
+    }
+    if (playoffWeek) {
+      home.view.seed = playoffWeek.seeds[pair.franchiseIds[0]];
+      away.view.seed = playoffWeek.seeds[pair.franchiseIds[1]];
     }
     const isMine = pair.franchiseIds.includes(FRANCHISE_ID);
     const decided = phase === 'final' || (phase === 'live' && home.yetToPlay === 0 && away.yetToPlay === 0);
@@ -371,6 +378,22 @@ export async function getWeekView(week: number | undefined, nowOverride?: string
     weeks: weekOptions(ctx, await weekNotes(ctx)),
     simulatedAt: ctx.simulatedAt,
     liveWindow: pollWindow,
+    playoff: playoffWeek ? playoffView(ctx, playoffWeek) : undefined,
+  };
+}
+
+/** Byes and games still waiting on an earlier round, for a playoff week. */
+function playoffView(ctx: Context, p: NonNullable<Awaited<ReturnType<typeof getPlayoffWeek>>>): PlayoffView {
+  const team = (id: string): PlayoffTeamView => {
+    const f = ctx.league.franchises.find((x) => x.id === id);
+    return { franchiseId: id, name: f?.name.trim() ?? id, icon: f?.icon, seed: p.seeds[id] };
+  };
+  return {
+    round: p.round,
+    waitingOnMfl: p.waitingOnMfl,
+    projected: p.projected,
+    byes: p.byes.map(team),
+    pending: p.games.filter((g) => !g.home || !g.away).map((g) => ({ home: g.homeLabel, away: g.awayLabel, bracket: g.bracket })),
   };
 }
 
@@ -501,7 +524,10 @@ export async function getMatchupDetailView(
     getInjuries(week <= ctx.current ? week : undefined),
   ]);
 
-  const pairs = schedule.get(week) ?? [];
+  const pairs = playoffPairs(
+    schedule.get(week) ?? [],
+    await getPlayoffWeek(ctx.league, ctx.completed, week, schedule.get(week) ?? []),
+  );
   if (pairs.length === 0) return null;
 
   // Same ordering as the list screen: the user's matchup is index 0.

@@ -49,6 +49,8 @@ export interface SideView {
    * the week can still go live, for the browser's live overlay.
    */
   projections?: Record<string, number>;
+  /** Playoff seed, in a playoff week. */
+  seed?: number;
 }
 
 export interface MatchupView {
@@ -90,6 +92,27 @@ export interface WeekView {
     starters: Record<string, string[]>;
     problems: Record<string, import('@/lib/lineupAlerts').LineupProblem>;
   };
+  /** Playoff weeks only. */
+  playoff?: PlayoffView;
+}
+
+export interface PlayoffTeamView {
+  franchiseId: string;
+  name: string;
+  icon?: string;
+  seed?: number;
+}
+
+export interface PlayoffView {
+  /** "FIRST ROUND", "SEMIFINALS", "CHAMPIONSHIP". */
+  round: string;
+  /** MFL has no games for the week yet: the commissioner hasn't seeded the bracket. */
+  waitingOnMfl: boolean;
+  /** The pairings shown come from the rule-book seeding, not MFL's. */
+  projected: boolean;
+  byes: PlayoffTeamView[];
+  /** Games whose teams depend on a game not played yet. */
+  pending: Array<{ home: string; away: string; bracket: string }>;
 }
 
 export interface BoxPlayerView {
