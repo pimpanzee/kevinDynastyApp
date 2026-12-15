@@ -255,6 +255,8 @@ function ago(iso: string): [string, string] {
 /** How far back the card looks; if he's had nothing in that long, it shows his last few items instead. */
 const NEWS_DAYS = 7;
 const NEWS_FALLBACK = 3;
+/** The list stops growing at about five and a half headlines (the cut-off row shows it scrolls); past that it scrolls inside. */
+const NEWS_MAX_H = 212;
 
 /**
  * Round-ups that only name him in passing: weekly buzz, winners and losers,
@@ -325,7 +327,7 @@ function News({ espnId, name }: { espnId: string; name: string }) {
       {failed ? <div style={note}>News couldn&apos;t load right now.</div>
         : !items ? <div aria-busy="true" style={{ ...note, animation: 'blip 1.6s infinite' }}>Loading…</div>
         : list.length === 0 ? <div style={note}>No recent news.</div>
-        : list.map((n) => {
+        : <div style={{ maxHeight: NEWS_MAX_H, overflowY: 'auto', overscrollBehavior: 'contain' }}>{list.map((n) => {
           const isOpen = open.has(n.id);
           const [long, short] = ago(n.published);
           const text = n.story || n.description || '';
@@ -346,7 +348,7 @@ function News({ espnId, name }: { espnId: string; name: string }) {
               )}
             </div>
           );
-        })}
+        })}</div>}
     </div>
   );
 }
