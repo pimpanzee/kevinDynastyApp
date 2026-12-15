@@ -188,6 +188,9 @@ export function BidSheet({ id, edit, w, info, onClose }: { id: string; edit?: nu
   const dead = d ? deadCap(d.salary, d.contractYear) : 0;
   const after = Math.round((w.room - bid + freed - dead) * 100) / 100;
   const valid = Number.isInteger(bid) && bid >= MIN_BID;
+  // Active roster once he's in: everyone active but the drop, plus him.
+  const activeAfter = roster.filter((r) => r.status === 'ROSTER' && r.id !== dropId).length + 1;
+  const rosterBad = activeAfter > w.rules.limits.rosterMax || activeAfter < w.rules.limits.rosterMin;
   // What would be off about the roster if he's won (warn only; the claim can still go in).
   const issues = w.mine ? rosterIssues({
     activePos: [...roster.filter((r) => r.status === 'ROSTER' && r.id !== dropId).map((r) => info(r.id).pos), player.pos],
@@ -246,6 +249,7 @@ export function BidSheet({ id, edit, w, info, onClose }: { id: string; edit?: nu
               {d && <Line label={`${info(d.id).name} off your cap`} value={money(freed)} />}
               {d && <Line label="Dead cap" value={money(dead)} tone="var(--fall)" />}
               <Line label="Room if you win (est.)" value={money(after)} tone={after < 0 ? 'var(--live)' : undefined} />
+              <Line label="Active roster if you win" value={`${activeAfter} (${activeAfter - w.active >= 0 ? '+' : '−'}${Math.abs(activeAfter - w.active)})`} tone={rosterBad ? 'var(--live)' : undefined} />
             </div>
             <RosterWarning title="IF YOU WIN HIM" issues={issues} style={{ marginBottom: 12 }}
               footer={`You can still ${old ? 'update' : 'place'} it. ${d ? 'Line up another move before kickoff if you need to.' : 'Pick a drop above, or line up another move before kickoff.'}`} />
