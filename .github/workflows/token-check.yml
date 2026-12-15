@@ -14,3 +14,4 @@ jobs:
           case "$T" in *[[:space:]]*) echo "contains whitespace: yes";; *) echo "contains whitespace: no";; esac
           printf 'GET repo: '; curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" https://api.github.com/repos/pimpanzee/kevinDynastyApp
           printf 'GET workflow: '; curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" https://api.github.com/repos/pimpanzee/kevinDynastyApp/actions/workflows/pages.yml
+          printf 'POST dispatch: '; curl -s -o /tmp/out -w '%{http_code}\n' -X POST -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: gridlock-live" -H "Content-Type: application/json" -d '{"ref":"main"}' https://api.github.com/repos/pimpanzee/kevinDynastyApp/actions/workflows/pages.yml/dispatches; head -c 200 /tmp/out; echo
