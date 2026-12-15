@@ -79,7 +79,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SITE_REBUILD_TOKEN: ${{ secrets.SITE_REBUILD_TOKEN }}
-        run: printf '%s' "$SITE_REBUILD_TOKEN" | npx --yes wrangler@4 secret put SITE_REBUILD_TOKEN
+        run: |
+          printf '%s' "$SITE_REBUILD_TOKEN" | npx --yes wrangler@4 secret put SITE_REBUILD_TOKEN
+          # Same tag the relay shows as siteRefresh.tokenTag on GET /history.
+          echo "SITE_REBUILD_TOKEN tag: $(printf '%s' "$SITE_REBUILD_TOKEN" | sha256sum | cut -c1-8)"
 
       - if: env.HAS_TOKEN == 'true' && env.HAS_REBUILD_TOKEN != 'true'
         run: echo "::notice::SITE_REBUILD_TOKEN is not set, so the site only rebuilds on GitHub's schedule after roster moves. See worker/README.md."
