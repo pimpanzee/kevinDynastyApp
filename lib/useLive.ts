@@ -67,38 +67,75 @@ export function useLive(week: number, spans: Array<[number, number]> | null): Li
   return live;
 }
 
-/** Sleeper refreshes stats through the game; every two minutes is plenty for a byline. */
-const STATS_POLL_MS = 2 * 60 * 1000;
+/**
+ * How often to read live stats. Through the relay it's small and Sleeper's
+ * origin is fresh within seconds, so a TD shows within ~15 s; read straight
+ * from Sleeper it's the whole league's stats (~0.5 MB) behind a CDN cache, so
+ * no faster than every two minutes.
+ */
+const STATS_POLL_MS = 15 * 1000;
+const DIRECT_STATS_POLL_MS = 2 * 60 * 1000;
+
+/** The Sleeper ids from a list view's MFL id → [Sleeper id, position] map. */
+export function sleeperIdsOf(ids: Record<string, [string, string]> | undefined): string[] | undefined {
+  return ids ? [...new Set(Object.values(ids).map(([sid]) => sid))] : undefined;
+}
 
 /**
- * Box-score stats for a week, read straight from Sleeper while one of `spans`
- * contains now and the tab is visible. Null outside games, on a simulated
- * clock (no spans), or until the first read lands.
+ * Box-score stats for a week while one of `spans` contains now and the tab is
+ * visible: through the relay's /stats (Sleeper re-read every ~15 s, only
+ * `players`), or straight from Sleeper's `url` when no relay is configured or
+ * the relay fails. Null outside games, on a simulated clock (no spans), or
+ * until the first read lands.
  */
-export function useLiveStats(url: string | undefined, spans: Array<[number, number]> | null): Record<string, Stats> | null {
+export function useLiveStats(
+  week: number,
+  url: string | undefined,
+  players: string[] | undefined,
+  spans: Array<[number, number]> | null,
+): Record<string, Stats> | null {
   const [stats, setStats] = useState<Record<string, Stats> | null>(null);
 
   useEffect(() => {
     if (!url || !spans) return;
     let cancelled = false;
     const controller = new AbortController();
+    const relayUrl = LIVE_URL && players?.length
+      ? `${LIVE_URL.replace(/\/$/, '')}/stats?week=${week}&ids=${players.join(',')}`
+      : '';
+    let last = 0;
 
-    const poll = async () => {
+    const read = async (): Promise<Record<string, Stats> | null> => {
+      if (relayUrl) {
+        try {
+          const res = await fetch(relayUrl, { signal: controller.signal });
+          if (res.ok) return ((await res.json()) as { stats: Record<string, Stats> }).stats;
+        } catch {
+          if (controller.signal.aborted) return null;
+        }
+      }
+      // No relay, or it failed: Sleeper directly, at its own slower pace.
+      if (relayUrl && Date.now() - last < DIRECT_STATS_POLL_MS) return null;
+      last = Date.now();
+      const res = await fetch(url, { signal: controller.signal });
+      return res.ok ? ((await res.json()) as Record<string, Stats>) : null;
+    };
+
+    const poll = async (force = false) => {
       const now = Date.now();
       if (document.hidden || !spans.some(([start, end]) => now >= start && now <= end)) return;
+      if (!relayUrl && !force && now - last < DIRECT_STATS_POLL_MS - 1000) return;
       try {
-        const res = await fetch(url, { signal: controller.signal });
-        if (!res.ok) return;
-        const body = (await res.json()) as Record<string, Stats>;
-        if (!cancelled) setStats(body);
+        const body = await read();
+        if (body && !cancelled) setStats(body);
       } catch {
         // Keep the last stats; the next poll retries.
       }
     };
 
-    poll();
-    const timer = setInterval(poll, STATS_POLL_MS);
-    const onVisible = () => { if (!document.hidden) poll(); };
+    poll(true);
+    const timer = setInterval(() => poll(), STATS_POLL_MS);
+    const onVisible = () => { if (!document.hidden) poll(true); };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
@@ -108,7 +145,7 @@ export function useLiveStats(url: string | undefined, spans: Array<[number, numb
     };
     // As with useLive, inputs come from the build and never change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url]);
+  }, [url, week]);
 
   return stats;
 }

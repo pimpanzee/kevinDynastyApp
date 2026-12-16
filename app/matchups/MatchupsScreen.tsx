@@ -15,7 +15,7 @@ import { applyLineupsToWeek, applyLiveToWeek, startersOf, withLiveStats } from '
 import { startersWithIssues } from '@/lib/lineupAlerts';
 import { mineOnLeft, personalizeWeek, useMyTeam } from '@/lib/myTeam';
 import type { MatchupView, Phase, SideView, WeekView } from '@/lib/types';
-import { useLive, useLiveStats } from '@/lib/useLive';
+import { sleeperIdsOf, useLive, useLiveStats } from '@/lib/useLive';
 
 type GameState = 'future' | 'active' | 'past';
 
@@ -49,7 +49,7 @@ const DISPLAY = (size: number, weight = 700) => `${weight} ${size}px/1 var(--fon
 
 export default function MatchupsScreen({ view: built }: { view: WeekView }) {
   const relay = useLive(built.week, built.liveWindow);
-  const stats = useLiveStats(built.scoring?.statsUrl, built.liveWindow);
+  const stats = useLiveStats(built.week, built.scoring?.statsUrl, sleeperIdsOf(built.scoring?.ids), built.liveWindow);
   // MFL's live scores, with players in play rescored from live stats (as on the detail screen).
   const live = relay && withLiveStats(relay, built.scoring, stats);
   const team = useMyTeam(built.myFranchiseId);

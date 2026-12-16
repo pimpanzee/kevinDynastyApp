@@ -154,7 +154,8 @@ export interface MatchupDetailView {
   simulatedAt: string | null;
   liveWindow: Array<[number, number]> | null;
   /** While games can be live: what the browser needs to rescore fresh stats. */
-  scoring?: { rules: RuleSet; statsUrl: string };
+  /** players: the Sleeper ids on both rosters, for the relay's live stats. */
+  scoring?: { rules: RuleSet; statsUrl: string; players: string[] };
   /** Sleeper's NFL scores for the week, for each player's game line. Absent before kickoff. */
   scoresUrl?: string;
 }

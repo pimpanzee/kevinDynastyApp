@@ -698,7 +698,9 @@ export async function getMatchupDetailView(
     myFranchiseId: FRANCHISE_ID,
     simulatedAt: ctx.simulatedAt,
     liveWindow: pollWindow,
-    scoring: pollWindow && scoring ? { rules: scoring.rules, statsUrl: sleeperStatsUrl(week) } : undefined,
+    scoring: pollWindow && scoring
+      ? { rules: scoring.rules, statsUrl: sleeperStatsUrl(week), players: [...new Set(Object.values(scoring.ids))] }
+      : undefined,
     scoresUrl: phase === 'pre' ? undefined : sleeperScoresUrl(week),
   };
 }
