@@ -209,9 +209,9 @@ play-by-play for key plays (re-read every 2 min for games in progress).
 
 | What | Lifetime |
 |---|---|
-| Build cache, league settings / players / schedules | 24 h (`lib/mfl/cache.ts`) |
+| Build cache, league settings / players / NFL schedule | 24 h (`lib/mfl/cache.ts`) |
 | Build cache, finished week results and stats | 30 days |
-| Build cache, rosters / standings | 5 min |
+| Build cache, rosters / standings / league pairings (MFL `schedule`; playoff pairings are added mid-season) | 5 min |
 | Build cache, live data (live week results, projections, `projectedScores`) | 60 s |
 | Any short entry during a build | Stretched to 20 min so build processes share it, and never reused by a later build run |
 | Build cache, MFL injuries | 1 h |
