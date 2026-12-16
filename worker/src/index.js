@@ -7,6 +7,12 @@
  * keeps the latest copy in memory and refreshes it at most once per
  * CACHE_SECONDS, so MFL's traffic is flat no matter how many people watch.
  *
+ * GET /stats?week=N&ids=SLEEPER_IDS is Sleeper's live box-score stats for just
+ * those players. The same Durable Object re-reads Sleeper at most every
+ * STATS_TTL_MS, past Sleeper's CDN cache (which can hold the stats for
+ * minutes), so the matchup screens see a play within seconds instead of
+ * waiting on MFL's live scoring, which refreshes only every ~90 seconds.
+ *
  * GET /news?player=ESPN_ID is a player's latest news from ESPN for the
  * player card, trimmed and cached for NEWS_TTL_S (ESPN's API can't be relied
  * on from the browser directly).
@@ -56,6 +62,11 @@ const MAX_PLAYS = 8;
 const NEWS_TTL_S = 600;
 const ESPN_NEWS = 'https://site.api.espn.com/apis/fantasy/v2/games/ffl/news/players';
 
+/** How often to re-read Sleeper's live stats, however many people are watching. */
+const STATS_TTL_MS = 10 * 1000;
+/** Players one /stats request may ask for (a whole league's rosters is ~300). */
+const MAX_STATS_IDS = 500;
+
 /** A full NFL game, as MFL counts gameSecondsRemaining. */
 const GAME_SECONDS = 3600;
 
@@ -79,6 +90,14 @@ export default {
       const week = Number(url.searchParams.get('week'));
       if (!validWeek(week)) return json({ error: 'Bad week' }, 400, cors);
       target = `https://live/live/${week}`;
+    } else if (url.pathname === '/stats') {
+      const week = Number(url.searchParams.get('week'));
+      if (!validWeek(week)) return json({ error: 'Bad week' }, 400, cors);
+      const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean);
+      if (!ids.length || ids.length > MAX_STATS_IDS || !ids.every((id) => /^[A-Za-z0-9]{1,10}$/.test(id))) {
+        return json({ error: 'Bad ids' }, 400, cors);
+      }
+      target = `https://live/stats/${week}?ids=${ids.join(',')}`;
     } else if (url.pathname === '/widget') {
       const franchise = url.searchParams.get('franchise') ?? '';
       const week = url.searchParams.get('week') ?? '';
@@ -183,6 +202,8 @@ export class LiveScores {
     this.context = null;
     /** week → { fetchedAt, games: Map(gameId → { final, events }) } */
     this.plays = new Map();
+    /** week → { fetchedAt, stats } from Sleeper. */
+    this.stats = new Map();
   }
 
   async fetch(request) {
@@ -192,6 +213,18 @@ export class LiveScores {
         return json(await this.widget(url.searchParams.get('franchise'), Number(url.searchParams.get('week')) || 0), 200, {
           'Cache-Control': 'public, max-age=60',
         });
+      } catch (e) {
+        return json({ error: e.message }, 502);
+      }
+    }
+
+    if (url.pathname.startsWith('/stats/')) {
+      const week = Number(url.pathname.split('/').pop());
+      try {
+        const entry = await this.statsEntry(week);
+        const stats = {};
+        for (const id of (url.searchParams.get('ids') ?? '').split(',')) if (entry.stats[id]) stats[id] = entry.stats[id];
+        return json({ week, fetchedAt: entry.fetchedAt, stats }, 200, { 'Cache-Control': 'no-store' });
       } catch (e) {
         return json({ error: e.message }, 502);
       }
@@ -229,6 +262,37 @@ export class LiveScores {
     } catch (e) {
       // Serve the last good copy, marked stale, rather than nothing.
       if (held) return { entry: held, stale: true };
+      throw e;
+    }
+  }
+
+  /**
+   * Sleeper's live stats for a week, re-read at most every STATS_TTL_MS. The
+   * query string makes Sleeper's CDN treat each read as new, so it answers
+   * from the origin rather than a copy up to 10 minutes old. A failed read
+   * serves the last good copy.
+   */
+  async statsEntry(week) {
+    const held = this.stats.get(week);
+    if (held && Date.now() - held.fetchedAt < STATS_TTL_MS) return held;
+    try {
+      return await this.once(`stats:${week}`, async () => {
+        const url = `https://api.sleeper.app/v1/stats/nfl/regular/${this.env.MFL_SEASON}/${week}?t=${Date.now()}`;
+        const res = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (!res.ok) throw new Error(`Sleeper stats failed (${res.status})`);
+        const body = await res.json();
+        const stats = {};
+        for (const [id, s] of Object.entries(body ?? {})) {
+          // Rank fields are noise for scoring; drop them to keep replies small.
+          const { pos_rank_half_ppr, pos_rank_ppr, pos_rank_std, ...rest } = s ?? {};
+          stats[id] = rest;
+        }
+        const entry = { fetchedAt: Date.now(), stats };
+        this.stats.set(week, entry);
+        return entry;
+      });
+    } catch (e) {
+      if (held) return held;
       throw e;
     }
   }

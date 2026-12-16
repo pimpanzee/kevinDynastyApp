@@ -31,7 +31,7 @@ the two agree to the hundredth once a game is final.
 | Week state | Score shown | Source |
 |---|---|---|
 | Before kickoff | Projected total of the starters | Projections (see below), built |
-| Games on | MFL live score, with players in play rescored from Sleeper's live stats | Relay `/live` → MFL `liveScoring`, every 60 s while a game is on, every 2 min between games; Sleeper stats every 2 min |
+| Games on | MFL live score, with players in play rescored from Sleeper's live stats | Relay `/live` → MFL `liveScoring`, every 60 s while a game is on, every 2 min between games; Sleeper stats via relay `/stats` every 15 s |
 | Week over | MFL final score | Build: MFL `weeklyResults` |
 
 During games the list applies the same rule as the detail screen
@@ -61,9 +61,14 @@ Byline and breakdown (e.g. "12-18, 184 YDS, 1 TD") always come from Sleeper
 stats, scored with the league's rules, and are rebased onto whichever score
 the row shows (`rebaseBreakdown` in `lib/scoring.ts`).
 
-Refresh while games are on: relay `/live` every 60 s, Sleeper stats
-(`api.sleeper.app/v1/stats/nfl/regular/<season>/<week>`) every 2 min. Both
-pause when the tab is hidden and re-read when it becomes visible.
+Refresh while games are on: relay `/live` every 60 s, Sleeper stats every
+15 s through relay `/stats` (`useLiveStats` in `lib/useLive.ts`). The relay
+re-reads `api.sleeper.app/v1/stats/nfl/regular/<season>/<week>` at most every
+10 s with a cache-busting query, because Sleeper's CDN can hold that URL for
+up to 10 minutes, and sends back only the players asked for (~10 KB gzipped
+for a whole league instead of ~0.5 MB). Without a relay, or if it fails, the
+browser reads Sleeper directly every 2 min. All of it pauses when the tab is
+hidden and re-reads when it becomes visible.
 
 ### Other places points appear
 
@@ -213,7 +218,9 @@ play-by-play for key plays (re-read every 2 min for games in progress).
 | Site build | Push to `main`, hourly cron (GitHub skips hours), manual, and relay rebuilds (`worker/src/siteRefresh.js`) within 15 min of: a roster move, a week's last kickoff + 4 h 10 min (results, standings, playoff odds, rankings), 00:05 ET Wednesday (Matchups moves to the next week), a stat correction |
 | Relay `/live` MFL `liveScoring` | One shared copy, refreshed at most every 90 s (`CACHE_SECONDS`); last good copy served "stale" on errors; 2 min backoff after a 429 |
 | Browser poll of relay `/live` | 60 s during game windows, 2 min otherwise, until the week is over |
-| Browser poll of Sleeper stats / scores | 2 min during game windows |
+| Relay `/stats` Sleeper live stats | One shared copy, re-read at most every 10 s (`STATS_TTL_MS`), past Sleeper's CDN cache; last good copy on errors |
+| Browser poll of relay `/stats` | 15 s during game windows (straight from Sleeper every 2 min without a relay) |
+| Browser poll of Sleeper scores | 2 min during game windows |
 | Browser poll of ESPN scoreboard | 30 s during game windows |
 | Relay `/news` | 10 min edge cache |
 | Relay `/mine`, `/waivers`, `/trades` | Not cached |

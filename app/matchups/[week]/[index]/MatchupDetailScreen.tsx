@@ -80,7 +80,7 @@ function status(p: BoxPlayerView): { text: string; live: boolean } {
 
 export default function MatchupDetailScreen({ view: built, weeks }: { view: MatchupDetailView; weeks: WeekOption[] }) {
   const live = useLive(built.week, built.liveWindow);
-  const stats = useLiveStats(built.scoring?.statsUrl, built.liveWindow);
+  const stats = useLiveStats(built.week, built.scoring?.statsUrl, built.scoring?.players, built.liveWindow);
   const nfl = useNflScores(built.scoresUrl, built.liveWindow);
   const game = (p: BoxPlayerView) => gameLine(p, nfl, !!built.simulatedAt);
   const sits = useSituations(built.season, built.week, built.liveWindow, !!built.simulatedAt);
