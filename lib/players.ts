@@ -7,6 +7,7 @@ import { getInjuries } from '@/lib/mfl/injuries';
 import { getLeague } from '@/lib/mfl/league';
 import { getPlayers } from '@/lib/mfl/players';
 import { getRosters } from '@/lib/mfl/rosters';
+import { getProjections } from '@/lib/mfl/scores';
 import { getNflSchedule, lastCompletedWeek, type NflWeek } from '@/lib/mfl/schedule';
 import { resolveNow } from '@/lib/mfl/clock';
 import { scorePoints, type Stats } from '@/lib/scoring';
@@ -85,6 +86,14 @@ export async function getPlayersData(): Promise<PlayersData> {
   const owner = new Map<string, string>();
   for (const [franchiseId, slots] of rosters) for (const s of slots) owner.set(s.playerId, franchiseId);
 
+  // Sleeper sometimes leaves a healthy player out of a week's projections.
+  // Rostered ones get the same MFL fill-in as the matchup screens
+  // (getProjections), so Set lineup doesn't show them unprojected.
+  const skipped = [...owner.keys()].filter((id) => !proj[sleeperIds[id]]);
+  const filled = skipped.length && Object.keys(proj).length
+    ? await getProjections(projWeek, skipped).catch(() => new Map<string, number>())
+    : new Map<string, number>();
+
   const nextGames = gamesFor(nfl.find((w) => w.week === projWeek));
   const lastGames = gamesFor(nfl.find((w) => w.week === lastWeek));
 
@@ -113,7 +122,9 @@ export async function getPlayersData(): Promise<PlayersData> {
       next: nextGames.get(p.team) ?? null,
       last: lastGames.get(p.team) ?? null,
       proj: {
-        pts: projected && (projected.gp ?? 1) > 0 ? scorePoints(p.position, projected, rules) : null,
+        pts: projected
+          ? (projected.gp ?? 1) > 0 ? scorePoints(p.position, projected, rules) : null
+          : filled.get(p.id) ?? null,
         stats: shown(projected, true),
       },
       lastWeek: lastWeek && didPlay ? { pts: lastScore ?? 0, stats: shown(played, false) } : null,

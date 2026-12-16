@@ -72,13 +72,17 @@ MFL's traffic stays flat however many people are watching.
 
 Setup is in `worker/README.md`: Cloudflare secrets, then the `LIVE_URL`
 variable. It only runs against the real clock (`MFL_SIM_NOW=live`); nothing
-polls while replaying a simulated week. Lineup changes after a build (who
-starts) reach the matchup detail rows at the next rebuild.
+polls while replaying a simulated week. Lineup changes (who starts) come
+through the same relay, every couple of minutes, before kickoff too, so they
+don't wait for a rebuild. During games the matchup detail screen also scores
+players whose games are on from Sleeper's live stats, since MFL's live score
+can lag a play by minutes (see `docs/data-sources.md`).
 
 ## The simulated clock
 
-The 2026 season has not kicked off, so against 2026 every score and standing is
-legitimately zero. To exercise the app's real pre / live / final states it
+The published site follows the live season (`MFL_SEASON=2026`,
+`MFL_SIM_NOW=live`, set as repository variables). For local work on the
+pre / live / final states without waiting for game day, `.env.example`
 defaults to reading **2025**, a completed season, through a simulated present:
 
 ```
@@ -114,15 +118,21 @@ lib/scoring.ts     scores a stat line with the league's MFL rules (byline + brea
 app/               server components fetch at build; client components hold local state
 ```
 
-MFL blocks cross-domain browser access, so every read happens at build time —
-in a server component, or in `app/api/roster/[franchise]`, which writes one
-roster JSON file per team for the franchise switcher to fetch, so it can swap
-teams without leaving the page.
+MFL blocks cross-domain browser access, so the browser never reads MFL
+directly. Everything else is read at build time, in server components (and
+`app/api/player/`, one JSON file per player card). Live scores, lineups and
+everything a signed-in owner does go through the relay in `worker/`.
 
-`lib/mfl/client.ts` is the only place that talks to MFL. It resolves the
+`lib/mfl/client.ts` is the only place the build talks to MFL. It resolves the
 league's assigned host once (or takes `MFL_HOST`), attaches `JSON=1` and an
 `APIKEY` when configured, serialises requests with a minimum gap, and backs off
 progressively on a 429 rather than retrying tightly.
+
+## Where the data comes from
+
+[docs/data-sources.md](docs/data-sources.md) maps every source (MFL, the relay,
+Sleeper, ESPN) to the screens that use it, with refresh times and caches. It
+spells out when points come from MFL and when from Sleeper's live stats.
 
 ## Things that are derived, not reported
 
@@ -164,8 +174,17 @@ Three fields in the roster design were **dropped** rather than invented: ECR,
 the 1–5 star matchup rating and bye week. MFL has no source for the first two,
 and they were not worth faking. The expand row shows PROJ and PTS.
 
-## Not built yet
+## Making moves (the write relay)
 
-Draft tools, trade and waiver analysis, and multi-user accounts are out of
-scope (`MFL_API_CONTEXT.md` §9c), as is PWA packaging (§10a). The app is
-read-only; no `import` endpoint is ever called.
+The app is no longer read-only. Each owner signs in with their MFL account
+(Settings › MFL account) and can set lineups, manage IR and taxi, drop
+players, place waiver bids and send or answer trades. Those writes go to MFL's
+`import` endpoint through the relay (`worker/src/relay.js`, `POST /write`),
+using that owner's own MFL login cookie, stored encrypted; passwords are never
+kept. The relay also sends push alerts and holds the league's history for
+rivalries and the weekly recap. Setup is in `worker/README.md`.
+
+## Out of scope
+
+Commissioner actions, the rookie draft, the free-agent auction, trade bait and
+watch lists.

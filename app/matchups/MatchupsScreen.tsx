@@ -11,11 +11,11 @@ import PhoneFrame from '@/components/PhoneFrame';
 import TeamAvatar from '@/components/TeamAvatar';
 import WeekMenu from '@/components/WeekMenu';
 import { barWidth } from '@/lib/format';
-import { applyLineupsToWeek, applyLiveToWeek, startersOf } from '@/lib/live';
+import { applyLineupsToWeek, applyLiveToWeek, startersOf, withLiveStats } from '@/lib/live';
 import { startersWithIssues } from '@/lib/lineupAlerts';
 import { mineOnLeft, personalizeWeek, useMyTeam } from '@/lib/myTeam';
 import type { MatchupView, Phase, SideView, WeekView } from '@/lib/types';
-import { useLive } from '@/lib/useLive';
+import { useLive, useLiveStats } from '@/lib/useLive';
 
 type GameState = 'future' | 'active' | 'past';
 
@@ -48,7 +48,10 @@ const recordOnly = (meta: string) => meta.replace(/\s·\s\d+ YTP$/, '');
 const DISPLAY = (size: number, weight = 700) => `${weight} ${size}px/1 var(--font-display)`;
 
 export default function MatchupsScreen({ view: built }: { view: WeekView }) {
-  const live = useLive(built.week, built.liveWindow);
+  const relay = useLive(built.week, built.liveWindow);
+  const stats = useLiveStats(built.scoring?.statsUrl, built.liveWindow);
+  // MFL's live scores, with players in play rescored from live stats (as on the detail screen).
+  const live = relay && withLiveStats(relay, built.scoring, stats);
   const team = useMyTeam(built.myFranchiseId);
   // Scores once games are under way; lineups (and pre-game projections) any time.
   const scored = live?.started ? applyLiveToWeek(built, live) : built;

@@ -7,6 +7,11 @@
  * a day to show. The relay's 15-minute run checks MFL's transactions instead
  * and, when there is one it hasn't seen, starts the workflow itself.
  *
+ * It also rebuilds at the two moments a finished week changes what the
+ * static screens show: when its last game is over (final scores, standings,
+ * playoff odds, rankings) and at 00:00 ET Wednesday, when Matchups moves on
+ * to the next week. And after a stat correction changes a played week.
+ *
  * Needs SITE_REBUILD_TOKEN: a GitHub token that can run workflows on the
  * repository (README). Without it this does nothing.
  */
@@ -64,4 +69,47 @@ export async function tokenTag(token) {
 export function decide(seen, latest) {
   if (seen === undefined) return { seen: latest, rebuild: false };
   return latest > seen ? { seen: latest, rebuild: true } : { seen, rebuild: false };
+}
+
+/** The site counts a week as over this long after its last kickoff (lib/mfl/schedule.ts WEEK_SETTLE_MS), plus a margin. */
+const SETTLE_MS = 4 * 3600 * 1000 + 10 * 60 * 1000;
+/** After Matchups' Wednesday switch, so the build sees it. */
+const FLIP_MARGIN_MS = 5 * 60 * 1000;
+
+/** 00:00 America/New_York on the first Wednesday after `ms`, as ms. */
+export function wednesdayAfter(ms) {
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' });
+  const part = (d, t) => d.find((p) => p.type === t)?.value;
+  const parts = fmt.formatToParts(ms);
+  const dow = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(part(parts, 'weekday'));
+  const ahead = (3 - dow + 7) % 7 || 7;
+  const y = Number(part(parts, 'year')), m = Number(part(parts, 'month')) - 1, d = Number(part(parts, 'day')) + ahead;
+  // 05:00 UTC is midnight EST; an hour earlier in EDT.
+  const est = Date.UTC(y, m, d, 5);
+  const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(est));
+  return est - hour * 3600 * 1000;
+}
+
+/** When a week's results land on the site: its last game over, then Matchups' Wednesday switch. */
+export function weekMilestones(kickoffs) {
+  const times = Object.values(kickoffs ?? {}).filter(Boolean);
+  if (!times.length) return [];
+  const settle = Math.max(...times) + SETTLE_MS;
+  return [settle, wednesdayAfter(settle) + FLIP_MARGIN_MS];
+}
+
+/**
+ * Which milestones are due. `known` are the ones remembered from earlier
+ * checks (so a week's milestones aren't lost when MFL moves on to the next
+ * week first), `done` the ones already rebuilt for, `fresh` this check's.
+ * On the first check (no `done`), past milestones are only noted.
+ */
+export function dueMilestones({ known = [], done }, fresh, now) {
+  const all = [...new Set([...known, ...fresh])].sort((a, b) => a - b);
+  const past = all.filter((t) => t <= now && !(done ?? []).includes(t));
+  return {
+    due: done === undefined ? [] : past,
+    known: all.filter((t) => t > now),
+    done: [...(done ?? []), ...past].slice(-12),
+  };
 }
