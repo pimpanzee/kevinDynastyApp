@@ -28,7 +28,9 @@ interface RawSide { id?: string; isHome?: string; result?: string; score?: strin
  * day-long cache hid them until the next day's build.
  */
 export async function getLeagueSchedule(season: string = SEASON): Promise<Map<number, SchedulePair[]>> {
-  const body = await mflGet<RawSchedule>('schedule', { ttl: TTL.STANDINGS, season });
+  // The key is new so builds drop entries saved under the old day-long
+  // lifetime: a saved entry keeps the expiry it was written with.
+  const body = await mflGet<RawSchedule>('schedule', { ttl: TTL.STANDINGS, season, cacheKey: `leagueSchedule:${season}` });
 
   const out = new Map<number, SchedulePair[]>();
   for (const w of asArray(body.schedule?.weeklySchedule)) {
