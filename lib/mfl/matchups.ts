@@ -22,9 +22,13 @@ interface RawWeek { week?: string; matchup?: RawMatchup | RawMatchup[] }
 interface RawMatchup { franchise?: RawSide | RawSide[] }
 interface RawSide { id?: string; isHome?: string; result?: string; score?: string }
 
-/** The full season's pairings, cached for a day. */
+/**
+ * The full season's pairings. Cached like standings, not like the NFL
+ * schedule: the commissioner adds the playoff pairings mid-season, and a
+ * day-long cache hid them until the next day's build.
+ */
 export async function getLeagueSchedule(season: string = SEASON): Promise<Map<number, SchedulePair[]>> {
-  const body = await mflGet<RawSchedule>('schedule', { ttl: TTL.SCHEDULE, season });
+  const body = await mflGet<RawSchedule>('schedule', { ttl: TTL.STANDINGS, season });
 
   const out = new Map<number, SchedulePair[]>();
   for (const w of asArray(body.schedule?.weeklySchedule)) {
