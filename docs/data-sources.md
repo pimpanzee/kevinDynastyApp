@@ -165,8 +165,18 @@ don't wait for a rebuild:
   `lib/standingsSort.ts`.
 - Playoff odds: 10,000 simulated seasons at build. Each team's weekly score
   centres on a blend of its actual MFL scores this season and its projected
-  best lineup from `getProjections` (Sleeper, MFL fallback). Bracket from MFL
-  `playoffBrackets`, with a built-in default.
+  best lineup from `getProjections` (Sleeper, MFL fallback). Players on an
+  NFL reserve list (MFL `injuries`) are left out of every week still to play,
+  players ruled Out of the next week. In playoff weeks the season average
+  carries at most half the weight. Bracket from MFL `playoffBrackets`, with a
+  built-in default; once the commissioner seeds it, its `franchise_id` seeds
+  replace the simulated seeding.
+- Playoffs screen (`/matchups/playoffs/`) and the Matchups title odds card
+  (replaces the median race in playoff weeks): the same simulation, split by
+  every outcome of the next week's bracket games. The browser re-weights
+  those splits by that week's Matchups win odds (projections, then live
+  scores, then results), so title odds follow game day. Finished playoff
+  scores: MFL `weeklyResults`.
 - Rankings / ratings: MFL `weeklyResults` (`lib/ratings.ts`).
 
 ### Players tab and player card
