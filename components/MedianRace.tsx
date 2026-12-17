@@ -42,7 +42,7 @@ const PAD_PCT = 4;
  * centred on the mean of its members' true positions, so a cluster stays as
  * close as it can to where its scores are; then the row is kept on the track.
  */
-function spread(trueX: number[], width: number): number[] {
+export function spread(trueX: number[], width: number): number[] {
   type Cluster = { idx: number[]; centre: number };
   const order = trueX.map((_, i) => i).sort((a, b) => trueX[a] - trueX[b]);
   let clusters: Cluster[] = order.map((i) => ({ idx: [i], centre: trueX[i] }));
