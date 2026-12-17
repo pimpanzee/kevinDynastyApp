@@ -200,6 +200,40 @@ export interface StandingsOdds {
   teams: Record<string, { playoffs: number; bye: number; division: number; wildcard: number; title: number; avgFinal: number }>;
 }
 
+/* ── Playoffs ────────────────────────────────────────────────────────────── */
+
+export type BracketSlotView = { seed: number; franchiseId?: string } | { winnerOf: string };
+
+export interface PlayoffsView {
+  myFranchiseId: string;
+  sims: number;
+  /** Highest week with every game finished. */
+  completed: number;
+  /** Playoff teams by franchise id. */
+  teams: Record<string, {
+    name: string;
+    icon: string | null;
+    seed: number;
+    /** "22 VP · 10-4" (regular season). */
+    record: string;
+    /** Week → share of simulations the team plays a title-bracket game that week. */
+    rounds: Record<number, number>;
+    title: number;
+    second: number;
+    third: number;
+    /** Expected prize money, whole dollars. */
+    prize: number;
+  }>;
+  games: Array<{ id: string; week: number; round: string; home: BracketSlotView; away: BracketSlotView; homeWin: number | null }>;
+  /** The next week's bracket games, in the order `outcomes` masks use. */
+  nextGames: string[];
+  /** Odds given each way those games can go (bit k: home won game k), for re-weighting by live win odds. */
+  outcomes: Array<{ mask: number; share: number; teams: Record<string, { title: number; second: number; third: number; rounds: Record<number, number> }> }>;
+  /** Week → franchise id → final score, for finished playoff weeks. */
+  scores: Record<number, Record<string, number>>;
+  payouts: { first: number; second: number; third: number };
+}
+
 /* ── Players ─────────────────────────────────────────────────────────────── */
 
 /** The stats the Players screen shows, keyed as Sleeper names them. */

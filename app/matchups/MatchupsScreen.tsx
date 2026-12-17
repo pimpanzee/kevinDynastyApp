@@ -7,6 +7,7 @@ import BottomNav from '@/components/BottomNav';
 import HeaderBar, { HeaderButton } from '@/components/HeaderBar';
 import LiveStamp from '@/components/LiveStamp';
 import MedianRace from '@/components/MedianRace';
+import TitleOddsCard from '@/components/playoffs/TitleOddsCard';
 import PhoneFrame from '@/components/PhoneFrame';
 import TeamAvatar from '@/components/TeamAvatar';
 import WeekMenu from '@/components/WeekMenu';
@@ -14,7 +15,8 @@ import { barWidth } from '@/lib/format';
 import { applyLineupsToWeek, applyLiveToWeek, startersOf, withLiveStats } from '@/lib/live';
 import { startersWithIssues } from '@/lib/lineupAlerts';
 import { mineOnLeft, personalizeWeek, useMyTeam } from '@/lib/myTeam';
-import type { MatchupView, Phase, SideView, WeekView } from '@/lib/types';
+import { withLiveOdds } from '@/lib/playoffs';
+import type { MatchupView, Phase, PlayoffsView, SideView, WeekView } from '@/lib/types';
 import { sleeperIdsOf, useLive, useLiveStats } from '@/lib/useLive';
 
 type GameState = 'future' | 'active' | 'past';
@@ -47,7 +49,11 @@ const recordOnly = (meta: string) => meta.replace(/\s·\s\d+ YTP$/, '');
 
 const DISPLAY = (size: number, weight = 700) => `${weight} ${size}px/1 var(--font-display)`;
 
-export default function MatchupsScreen({ view: built }: { view: WeekView }) {
+/**
+ * `playoffWeek`: a title-bracket week, where nobody earns a point for a top-half
+ * score, so the median race gives way to title odds (`playoffs`) when there are any.
+ */
+export default function MatchupsScreen({ view: built, playoffWeek = false, playoffs = null }: { view: WeekView; playoffWeek?: boolean; playoffs?: PlayoffsView | null }) {
   const relay = useLive(built.week, built.liveWindow);
   const stats = useLiveStats(built.week, built.scoring?.statsUrl, sleeperIdsOf(built.scoring?.ids), built.liveWindow);
   // MFL's live scores, with players in play rescored from live stats (as on the detail screen).
@@ -94,7 +100,7 @@ export default function MatchupsScreen({ view: built }: { view: WeekView }) {
         {mine && <MyCard m={mine} state={gameState(view.phase, mine)} href={`/matchups/${view.week}/${mine.index}/`} flush alerts={mine.isMine ? alerts.length : 0} />}
         {live?.started && view.phase === 'live' && view.matchups.some((m) => !m.final) && <LiveStamp fetchedAt={live.fetchedAt} stale={live.stale} />}
 
-        <MedianRace view={view} />
+        {playoffWeek ? playoffs && <TitleOddsCard view={withLiveOdds(playoffs, view)} mine={team} /> : <MedianRace view={view} />}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 32, padding: '0 16px', borderBottom: '1px solid var(--edge)', marginTop: 8 }}>
           <span aria-hidden style={{ width: 6, height: 12, background: 'var(--volt)', transform: 'skewX(-12deg)' }} />

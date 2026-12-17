@@ -2,7 +2,7 @@ import { FRANCHISE_ID, GAME_DURATION_MS, SEASON } from '@/lib/config';
 import { barWidth, fmtMoney, fmtScore, scoreBar, shareLeft, winPct } from '@/lib/format';
 import type {
   BoxPlayerView, BoxRowView, MatchupDetailView, MatchupView, Phase,
-  SideView, StandingsView, WeekOption, WeekView,
+  PlayoffsView, SideView, StandingsView, WeekOption, WeekView,
 } from '@/lib/types';
 import { formatClock, formatKickoff, isSimulated, resolveNow } from './clock';
 import { getLeague, type League } from './league';
@@ -16,7 +16,7 @@ import { currentWeek, displayWeek, gameState, getNflSchedule, lastCompletedWeek,
 import { getProjections, getSeasonPoints } from './scores';
 import { scoreBreakdown, statLine, type Breakdown, type RuleSet, type Stats } from '@/lib/scoring';
 import { getScoringRules, getSleeperIds, getWeekStats, sleeperScoresUrl, sleeperStatsUrl } from '@/lib/stats/sleeper';
-import { computePlayoffOdds } from './playoffOdds';
+import { getPlayoffOdds, PAYOUTS } from './playoffOdds';
 import { computeStandings, gamesBack, sortDivision, vpBack, type StandingsRow } from './standings';
 
 /**
@@ -801,10 +801,7 @@ export async function getStandingsView(nowOverride?: string | null): Promise<Sta
   });
 
   // Odds are extra: a failure leaves the standings as they were.
-  const odds = await computePlayoffOdds(ctx.league, ctx.completed).catch((e) => {
-    console.warn('playoff odds failed', e);
-    return null;
-  });
+  const odds = await getPlayoffOdds(ctx.league, ctx.completed);
 
   return {
     groups,
@@ -843,6 +840,72 @@ export interface WidgetContext {
    * current and next week, so the widget agrees with the site.
    */
   preProjected: Record<string, Record<string, number>>;
+}
+
+/* ── Playoffs ───────────────────────────────────────────────────────────── */
+
+/**
+ * The title bracket with each team's odds of reaching every round, from the
+ * same simulations as Standings' playoff odds. Null before the regular season
+ * is over (the field isn't set) or when the odds can't be worked out.
+ */
+export async function getPlayoffsView(nowOverride?: string | null): Promise<PlayoffsView | null> {
+  const ctx = await loadContext(nowOverride);
+  const lastReg = ctx.league.lastRegularSeasonWeek;
+  if (ctx.completed < lastReg) return null;
+  const odds = await getPlayoffOdds(ctx.league, ctx.completed);
+  if (!odds || !odds.bracket.length) return null;
+  const standings = await computeStandings(lastReg, ctx.league);
+
+  // Seeds: MFL's once the bracket is seeded, else the simulation's sure thing.
+  const seedOf = new Map<string, number>();
+  for (const g of odds.bracket) for (const x of [g.home, g.away]) {
+    if ('seed' in x && x.franchiseId) seedOf.set(x.franchiseId, x.seed);
+  }
+  const usesVp = Boolean(ctx.league.victoryPoints);
+  const teams: PlayoffsView['teams'] = {};
+  for (const t of odds.teams) {
+    if (t.playoffs <= 0) continue;
+    const f = ctx.league.franchises.find((x) => x.id === t.franchiseId);
+    const row = standings.get(t.franchiseId);
+    teams[t.franchiseId] = {
+      name: f?.name ?? t.franchiseId,
+      icon: f?.icon ?? null,
+      seed: seedOf.get(t.franchiseId) ?? 0,
+      record: row ? `${usesVp ? `${row.vp} VP · ` : ''}${row.record}` : '',
+      rounds: t.rounds,
+      title: t.title,
+      second: t.second,
+      third: t.third,
+      prize: t.prize,
+    };
+  }
+
+  const weeks = [...new Set(odds.bracket.map((g) => g.week))].sort((a, b) => a - b);
+  const roundName = (w: number) => {
+    const fromEnd = weeks.length - 1 - weeks.indexOf(w);
+    return fromEnd === 0 ? 'CHAMPIONSHIP' : fromEnd === 1 ? 'SEMIFINALS' : 'WILD CARD';
+  };
+
+  const scores: PlayoffsView['scores'] = {};
+  for (const w of weeks) {
+    if (w > ctx.completed) continue;
+    const results = await getWeeklyResults(w).catch(() => null);
+    if (!results) continue;
+    scores[w] = Object.fromEntries(results.flat().map((side) => [side.franchiseId, side.score]));
+  }
+
+  return {
+    myFranchiseId: FRANCHISE_ID,
+    sims: odds.sims,
+    completed: ctx.completed,
+    teams,
+    games: odds.bracket.map((g) => ({ ...g, round: roundName(g.week) })),
+    nextGames: odds.nextGames,
+    outcomes: odds.outcomes,
+    scores,
+    payouts: { first: PAYOUTS.first, second: PAYOUTS.second, third: PAYOUTS.third },
+  };
 }
 
 export async function getWidgetContext(): Promise<WidgetContext> {

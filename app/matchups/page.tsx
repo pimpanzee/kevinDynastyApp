@@ -1,3 +1,4 @@
+import { playoffBits } from './playoffBits';
 import { getWeekView } from '@/lib/mfl/view';
 import MatchupsScreen from './MatchupsScreen';
 
@@ -8,5 +9,5 @@ import MatchupsScreen from './MatchupsScreen';
  */
 export default async function MatchupsPage() {
   const view = await getWeekView(undefined);
-  return <MatchupsScreen view={view} />;
+  return <MatchupsScreen view={view} {...await playoffBits(view.week)} />;
 }
