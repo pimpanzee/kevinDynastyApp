@@ -8,7 +8,8 @@ name: Deploy live relay
 on:
   push:
     branches: [main]
-    paths: ['worker/**', '.github/workflows/worker.yml']
+    # lib/scoring.ts is bundled into the relay (widget live scores).
+    paths: ['worker/**', 'lib/scoring.ts', '.github/workflows/worker.yml']
   workflow_dispatch:
 
 jobs:

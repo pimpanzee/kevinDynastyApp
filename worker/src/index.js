@@ -46,6 +46,8 @@
 
 import { fetchGamePlays, fetchScoreboard, indexPlayers } from './plays.js';
 import { WriteRelay } from './relay.js';
+// The site's scorer, so live Sleeper stats score exactly as on the matchup screens.
+import { scorePoints, trimStats } from '../../lib/scoring.ts';
 
 export { WriteRelay };
 
@@ -396,6 +398,20 @@ export class LiveScores {
       // No live scores (rate limited, or the week hasn't any yet): projections only.
     }
 
+    // As on the matchup screens: a player whose game is on is scored from
+    // Sleeper's live stats (about two minutes ahead of MFL), and his side's
+    // score moves by the difference. Finished and unstarted players keep MFL's.
+    let statsAt = null;
+    if (live && ctx.rules) {
+      try {
+        const stats = await this.statsEntry(week);
+        live = { ...live, payload: withSleeper(live.payload, [me, opp], ctx, stats.stats) };
+        statsAt = stats.fetchedAt;
+      } catch {
+        // Sleeper unavailable: MFL's live scores alone.
+      }
+    }
+
     const { games, started: weekStarted } = await this.weekPlays(ctx.season, week);
 
     const side = (id) => {
@@ -451,7 +467,7 @@ export class LiveScores {
     return {
       week,
       state,
-      updatedAt: live?.fetchedAt ?? null,
+      updatedAt: live ? Math.max(live.fetchedAt, statsAt ?? 0) : null,
       stale,
       winPct: winMe,
       me: strip(a),
@@ -460,6 +476,30 @@ export class LiveScores {
       url: `${this.env.SITE_URL.replace(/\/$/, '')}/matchups/${week}/`,
     };
   }
+}
+
+/** The live payload with the given franchises' in-play players rescored from Sleeper stats. */
+function withSleeper(payload, franchiseIds, ctx, stats) {
+  const franchises = { ...payload.franchises };
+  for (const fid of franchiseIds) {
+    const f = franchises[fid];
+    if (!f) continue;
+    let score = f.score;
+    const players = { ...f.players };
+    for (const [pid, [pts, starter, secs]] of Object.entries(f.players)) {
+      if (secs <= 0 || secs >= GAME_SECONDS) continue;
+      const info = ctx.players[pid];
+      const s = info?.s ? trimStats(stats[info.s]) : {};
+      if (!Object.keys(s).length) continue;
+      const fresh = scorePoints(info.p, s, ctx.rules);
+      const delta = Math.round((fresh - pts) * 100) / 100;
+      if (!delta) continue;
+      players[pid] = [fresh, starter, secs];
+      if (starter) score = Math.round((score + delta) * 100) / 100;
+    }
+    franchises[fid] = { ...f, score, players };
+  }
+  return { ...payload, franchises };
 }
 
 function round(n) {
