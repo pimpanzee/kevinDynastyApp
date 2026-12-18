@@ -832,8 +832,10 @@ export interface WidgetContext {
   franchises: Record<string, { name: string; icon?: string }>;
   /** Week number → [home, away] franchise id pairs. */
   matchups: Record<string, Array<[string, string]>>;
-  /** MFL player id → name ("J. Taylor"), MFL NFL team code, position, franchise, this week's projection. */
-  players: Record<string, { n: string; t: string; p: string; f: string; proj: number }>;
+  /** MFL player id → name ("J. Taylor"), MFL NFL team code, position, franchise, this week's projection, Sleeper id. */
+  players: Record<string, { n: string; t: string; p: string; f: string; proj: number; s?: string }>;
+  /** The league's scoring rules, so the relay can score Sleeper's live stats (absent if they couldn't be read). */
+  rules?: RuleSet;
   /**
    * Before kickoff no lineups are set, so the site projects each franchise's
    * best lineup; these are those totals (week → franchise → points), for the
@@ -916,6 +918,8 @@ export async function getWidgetContext(): Promise<WidgetContext> {
   // Same id list as the week view, so the projections come out of its cache.
   const allPlayerIds = [...rosters.values()].flat().map((s) => s.playerId);
   const projections = await getProjections(week, allPlayerIds);
+  // For the relay to score live players from Sleeper, as the matchup screens do.
+  const scoring = await Promise.all([getScoringRules(), getSleeperIds()]).catch(() => null);
   const preProjected: WidgetContext['preProjected'] = {};
   for (const w of [week, week + 1]) {
     if (w > ctx.league.endWeek) continue;
@@ -936,6 +940,7 @@ export async function getWidgetContext(): Promise<WidgetContext> {
         p: p.position,
         f: franchiseId,
         proj: Number((projections.get(s.playerId) ?? 0).toFixed(2)),
+        ...(scoring?.[1][s.playerId] ? { s: scoring[1][s.playerId] } : {}),
       };
     }
   }
@@ -950,5 +955,6 @@ export async function getWidgetContext(): Promise<WidgetContext> {
     matchups: Object.fromEntries([...schedule].map(([w, pairs]) => [String(w), pairs.map((p) => p.franchiseIds)])),
     players,
     preProjected,
+    ...(scoring ? { rules: scoring[0] } : {}),
   };
 }

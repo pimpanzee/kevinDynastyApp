@@ -78,7 +78,7 @@ hidden and re-reads when it becomes visible.
 | Player card game log, Players tab "last week" and season totals | MFL `playerScores` per finished week, summed (`lib/seasonTotals.ts`, `mflScores` in `lib/players.ts`) |
 | Games played (for PPG) | Sleeper's `gp`, or any nonzero MFL score |
 | Rivalry records, all-time records, recap facts | Relay `/history`: MFL `weeklyResults` stored since 2021 |
-| Home Screen widget | Relay `/widget`: MFL `liveScoring` (no Sleeper overlay) |
+| Home Screen widget | Relay `/widget`: MFL `liveScoring`, with players in play rescored from Sleeper's live stats (same rule as the matchup screens) |
 
 ## Projections
 
@@ -212,8 +212,11 @@ login for league-wide data and each owner's own login for private data:
 ### Home Screen widget
 
 Relay `/widget`: the site's `/widget.json` (built; matchups, rosters,
-projections; re-read every 10 min) + MFL `liveScoring` (relay cache) + ESPN
-play-by-play for key plays (re-read every 2 min for games in progress).
+projections, Sleeper ids and scoring rules; re-read every 10 min) + MFL
+`liveScoring` (relay cache) with in-play starters rescored from the relay's
+Sleeper stats copy (`withSleeper` in `worker/src/index.js`, scored by
+`lib/scoring.ts`, which the relay bundles) + ESPN play-by-play for key plays
+(re-read every 2 min for games in progress).
 
 ## Caches and refresh times
 
