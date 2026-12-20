@@ -55,9 +55,9 @@ const DISPLAY = (size: number, weight = 700) => `${weight} ${size}px/1 var(--fon
  */
 export default function MatchupsScreen({ view: built, playoffWeek = false, playoffs = null }: { view: WeekView; playoffWeek?: boolean; playoffs?: PlayoffsView | null }) {
   const relay = useLive(built.week, built.liveWindow);
-  const stats = useLiveStats(built.week, built.scoring?.statsUrl, sleeperIdsOf(built.scoring?.ids), built.liveWindow);
+  const feed = useLiveStats(built.week, built.scoring?.statsUrl, sleeperIdsOf(built.scoring?.ids), built.liveWindow);
   // MFL's live scores, with players in play rescored from live stats (as on the detail screen).
-  const live = relay && withLiveStats(relay, built.scoring, stats);
+  const live = relay && withLiveStats(relay, built.scoring, feed.stats);
   const team = useMyTeam(built.myFranchiseId);
   // Scores once games are under way; lineups (and pre-game projections) any time.
   const scored = live?.started ? applyLiveToWeek(built, live) : built;
@@ -98,7 +98,7 @@ export default function MatchupsScreen({ view: built, playoffWeek = false, playo
       <div style={{ flex: 1, overflow: 'auto' }}>
         {/* Your scorebug has one job: open your matchup. A lineup problem is a red badge on your side; the fix is in the matchup. */}
         {mine && <MyCard m={mine} state={gameState(view.phase, mine)} href={`/matchups/${view.week}/${mine.index}/`} flush alerts={mine.isMine ? alerts.length : 0} />}
-        {live?.started && view.phase === 'live' && view.matchups.some((m) => !m.final) && <LiveStamp fetchedAt={live.fetchedAt} stale={live.stale} />}
+        {live?.started && view.phase === 'live' && view.matchups.some((m) => !m.final) && <LiveStamp fetchedAt={live.fetchedAt} stale={live.stale} feed={feed} />}
 
         {playoffWeek ? playoffs && <TitleOddsCard view={withLiveOdds(playoffs, view)} mine={team} /> : <MedianRace view={view} />}
 

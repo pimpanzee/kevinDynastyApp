@@ -22,9 +22,9 @@ import { sleeperIdsOf, useLive, useLiveStats } from '@/lib/useLive';
 export default function PlayoffsScreen({ view: built, week }: { view: PlayoffsView | null; week: WeekView }) {
   const mine = useMyTeam(built?.myFranchiseId ?? week.myFranchiseId);
   const relay = useLive(week.week, week.liveWindow);
-  const stats = useLiveStats(week.week, week.scoring?.statsUrl, sleeperIdsOf(week.scoring?.ids), week.liveWindow);
+  const feed = useLiveStats(week.week, week.scoring?.statsUrl, sleeperIdsOf(week.scoring?.ids), week.liveWindow);
   // MFL's live scores, with players in play rescored from live stats (as on Matchups).
-  const live = relay && withLiveStats(relay, week.scoring, stats);
+  const live = relay && withLiveStats(relay, week.scoring, feed.stats);
   const scored = live?.started ? applyLiveToWeek(week, live) : week;
   const view = built && withLiveOdds(built, scored);
   // Scores of this week's games while they're being played.
