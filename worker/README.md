@@ -98,7 +98,31 @@ The AI writer's own changes for a week are kept in `ledgerAi:<season>:<week>`
 and replayed too. `forWriter` is the 8 liveliest stories.
 
 `GET /recap[?week=N]` is a stored weekly recap (the latest by default), plus
-`weeks`, the weeks that have one.
+`weeks`, the weeks that have one. With `v=2` (the Recap tab), `week` may also
+be an article, `preview` or `roundup`, the latest may be one, and `entries`
+lists everything in reading order with its dropdown label: weeks 1-14, the
+playoff preview, the playoff weeks (labelled by round) and the season roundup.
+
+**Playoff weeks** use the same brief. Their fact sheet carries each game's
+`round`, `byes`, `eliminated`, `stillAlive`, the next round's games (the
+bracket is fixed: each conference's bye team plays the winner of its
+conference's wild card game) and, after the final, `champion`, `runnerUp`
+and `thirdPlace`. Only teams that played are looked at.
+
+**Articles** (`src/writer.js` `ARTICLES`, stored as `recap:<season>:<id>`):
+- `preview`: the regular season wrap posted as a league article on MFL,
+  saved as written with `POST /recap/save?week=preview` (shape check only;
+  its bracket picture is `public/recap/<season>-playoff-preview.jpg`).
+- `roundup`: the season's highs and lows, written by the weekly task right
+  after the final week's recap (that brief's instructions ask for it). Its
+  brief, `GET /recap/brief?week=roundup`, has its own instructions, schema
+  (`sections` of `items`) and the season fact sheet (`src/season.js`):
+  champion and runs, final standings with each team's finish, records,
+  best and worst games, streaks, luck, top players, salary busts and
+  bargains, trades and pickups, costly bench calls, next year's firsts, the
+  storylines and every weekly headline. Checked and saved with
+  `?week=roundup`; numbers must be in its facts. If the final week's run
+  skips it, the next Tuesday's default brief is the roundup.
 
 Recaps are written by a weekly Claude task on the league owner's Claude
 plan (no API key or per-call cost), not by the relay. Each Tuesday it:

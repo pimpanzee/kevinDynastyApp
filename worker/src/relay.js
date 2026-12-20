@@ -19,10 +19,11 @@
  * - Redirects are never followed: fetch drops the Cookie header on the hop.
  */
 
-import { buildFacts, parsePlayers, readMoves } from './facts.js';
+import { buildFacts, parsePlayers, readMoves, roundName } from './facts.js';
 import { HistoryStore } from './history.js';
 import { applyChanges, ledgerForWriter, stepLedger } from './storylines.js';
-import { instructions, problems, RECAP_SCHEMA, recentJokesFrom } from './writer.js';
+import { ARTICLE_ID, ARTICLE_SCHEMA, ARTICLES, articleProblems, instructions, keepArticle, problems, RECAP_SCHEMA, recentJokesFrom, roundupInstructions } from './writer.js';
+import { buildSeasonFacts } from './season.js';
 import { bbidAdds, completedTrades, correctionAlert, inactiveAlerts, INACTIVES_WINDOW_MS, injuryAlerts, injuryIndex, list, lockAlerts, playerIndex, recapAlert, tradeAlerts, waiverAlert, writtenRecapAlert } from './alerts.js';
 import { fetchInactives, fetchScoreboard, MFL_TO_ESPN } from './plays.js';
 import { newVapidKeys, sendPush } from './webpush.js';
@@ -309,8 +310,9 @@ export class WriteRelay {
       // The weekly fact sheet the recap is written from: public league data too.
       if (path === '/recap/facts') return reply(await this.facts(url.searchParams.get('week')));
       if (path === '/recap/storylines') return reply(await this.storylines(url.searchParams.get('week')));
-      if (path === '/recap' && request.method === 'GET') return reply(this.recap(url.searchParams.get('week')));
+      if (path === '/recap' && request.method === 'GET') return reply(this.recap(url.searchParams.get('week'), url.searchParams.get('v') === '2'));
       // The weekly recap task (README) reads its brief, checks drafts and saves the result.
+      this.origin = request.headers.get('X-Public-Origin') ?? '';
       if (path === '/recap/brief') return reply(await this.recapBrief(url.searchParams.get('week')));
       if (path === '/recap/check' && request.method === 'POST') {
         return reply(await this.checkRecap(url.searchParams.get('week'), await request.json().catch(() => null)));
@@ -904,16 +906,30 @@ export class WriteRelay {
     return { season, week, forWriter: ledgerForWriter(ledger, week, info.names), ledger };
   }
 
-  /** A stored recap: the week asked for, else the latest. */
-  recap(weekParam) {
-    if (weekParam && !WEEK.test(weekParam)) return { error: 'Bad week', status: 400 };
+  /**
+   * A stored recap: the week asked for, else the latest. `weeks` lists the
+   * weeks that have one. With v2 (the Recap tab since the playoff articles),
+   * `week` may also be an article id (writer.js ARTICLES), `entries` lists
+   * everything in reading order with its label, and the latest may be an
+   * article; without it, only weekly recaps are served, as before.
+   */
+  recap(weekParam, v2 = false) {
+    if (weekParam && !WEEK.test(weekParam) && !(v2 && ARTICLE_ID.test(weekParam))) return { error: 'Bad week', status: 400 };
     const season = Number(this.env.MFL_SEASON);
-    const weeks = this.sql.exec("SELECT k FROM state WHERE k LIKE ?", `recap:${season}:%`).toArray()
-      .map((r) => Number(r.k.split(':')[2])).sort((a, b) => a - b);
-    const week = weekParam ? Number(weekParam) : weeks.at(-1);
-    const stored = week && this.getState(`recap:${season}:${week}`);
-    if (!stored) return { error: `No recap for week ${week ?? '?'} yet`, weeks, status: 404 };
-    return { ...stored, weeks };
+    const ids = this.sql.exec("SELECT k FROM state WHERE k LIKE ?", `recap:${season}:%`).toArray().map((r) => r.k.split(':')[2]);
+    const weeks = ids.filter((id) => WEEK.test(id)).map(Number).sort((a, b) => a - b);
+    const info = this.history.season(season) ?? {};
+    const regEnd = info.regEnd || 14, end = info.end || 17;
+    // Reading order: the preview right after the regular season, the roundup after the final.
+    const at = (id) => (id === 'preview' ? regEnd + 0.5 : id === 'roundup' ? end + 0.5 : Number(id));
+    const entries = ids.filter((id) => WEEK.test(id) || ARTICLE_ID.test(id)).sort((a, b) => at(a) - at(b)).map((id) => ({
+      id,
+      label: ARTICLES[id]?.label ?? (Number(id) > regEnd ? `Wk ${id} · ${roundName(Number(id) - regEnd).replace(' round', '')}` : `Wk ${id}`),
+    }));
+    const id = weekParam ?? (v2 ? entries.at(-1)?.id : weeks.at(-1) && String(weeks.at(-1)));
+    const stored = id && this.getState(`recap:${season}:${id}`);
+    if (!stored) return { error: `No recap for ${id ?? 'any week'} yet`, weeks, ...(v2 && { entries }), status: 404 };
+    return { ...stored, weeks, ...(v2 && { entries }) };
   }
 
   /**
@@ -924,16 +940,23 @@ export class WriteRelay {
    * Week defaults to the last one stored.
    */
   async recapBrief(weekParam) {
+    if (weekParam === 'roundup') return this.roundupBrief();
     if (weekParam && !WEEK.test(weekParam)) return { error: 'Bad week', status: 400 };
     const facts = await this.facts(weekParam);
     if (facts.error) return facts;
     const { season, week } = facts;
+    const info = this.history.season(season) ?? {};
+    const finalWeek = Boolean(info.end) && week === info.end;
+    // Once the final week's recap is saved, the next brief is the season
+    // roundup, if it wasn't written straight after (the final week's
+    // instructions ask for both in one run).
+    if (!weekParam && finalWeek && this.getState(`recap:${season}:${week}`) && !this.getState(`recap:${season}:roundup`)) return this.roundupBrief();
     const story = await this.storylines(String(week), { skipAiWeek: week });
     if (story.error) return story;
     return {
       season, week,
       written: Boolean(this.getState(`recap:${season}:${week}`)),
-      instructions: instructions(this.env.RECAP_TONE || 'roast'),
+      instructions: instructions(this.env.RECAP_TONE || 'roast', { finalWeek, relay: this.origin }),
       schema: RECAP_SCHEMA,
       previousHeadline: this.getState(`recap:${season}:${week - 1}`)?.recap?.headline ?? null,
       // Lines from the last three recaps, so jokes aren't repeated.
@@ -943,8 +966,70 @@ export class WriteRelay {
     };
   }
 
+  /**
+   * The season roundup's brief, once the final is over: its instructions, the
+   * JSON shape, and the season fact sheet (season.js) from the stored
+   * history, the season's moves, the storyline ledger and the weekly
+   * recaps' headlines.
+   */
+  async roundupBrief() {
+    const season = Number(this.env.MFL_SEASON);
+    const info = this.history.season(season);
+    const stored = Object.keys(info?.weeks ?? {}).map(Number);
+    const latest = Math.max(0, ...stored);
+    if (!info?.end || latest < info.end) return { error: `The season roundup comes after week ${info?.end ?? '?'}, the final`, status: 404 };
+    const key = `roundupFacts:${season}`;
+    let facts = this.getState(key)?.facts;
+    if (!facts || Date.now() - this.getState(key).at > 6 * 3600 * 1000) {
+      const { regEnd, end } = info;
+      const history = this.history.summary();
+      const teams = this.history.teams(season);
+      const seasonMoves = [];
+      for (let w = 1; w <= end; w += 1) seasonMoves.push({ week: w, ...(await this.moves(season, w, latest)) });
+      let league = {};
+      try { league = await this.leagueShape(season); } catch { /* left out */ }
+      let futurePicks = null;
+      try {
+        const body = await this.history.mfl(this.history.url(season, 'TYPE=futureDraftPicks'));
+        futurePicks = list(body.futureDraftPicks?.franchise).flatMap((f) => list(f.futureDraftPick)
+          .map((p) => ({ owner: f.id, year: Number(p.year), round: Number(p.round), of: p.originalPickFor })));
+      } catch { /* left out */ }
+      let optPts = {};
+      try { optPts = await this.optPoints(season, regEnd); } catch { /* left out */ }
+      const ids = new Set(Object.keys(league.salaries ?? {}));
+      for (const weeks of Object.values(teams)) for (const s of Object.values(weeks)) for (const p of parsePlayers(s)) if (p.starter) ids.add(p.id);
+      for (const m of seasonMoves) {
+        for (const t of m.trades) [...t.aGave, ...t.bGave].forEach((id) => ids.add(id));
+        for (const a of m.adds) ids.add(a.player);
+      }
+      const players = await this.playerNames(season, [...ids]);
+      const story = await this.storylines(String(end));
+      const headlines = [];
+      for (let w = 1; w <= end; w += 1) {
+        const h = this.getState(`recap:${season}:${w}`)?.recap?.headline;
+        if (h) headlines.push({ week: w, headline: h });
+      }
+      const complete = (info.seasons ?? []).filter((y) => y < season).every((y) => this.history.season(y)?.complete);
+      facts = buildSeasonFacts({
+        season, history, teams, names: info.names, players, regEnd, end,
+        shape: { vp: league.vp, divisionOf: league.divisionOf ?? {} }, divisionNames: league.divisionNames ?? {},
+        salaries: league.salaries ?? {}, optPts, seasonMoves, futurePicks, headlines,
+        stories: story.ledger ?? [], complete,
+      });
+      this.setState(key, { at: Date.now(), facts });
+    }
+    return {
+      season, week: 'roundup',
+      written: Boolean(this.getState(`recap:${season}:roundup`)),
+      instructions: roundupInstructions(this.env.RECAP_TONE || 'roast', { season, relay: this.origin }),
+      schema: ARTICLE_SCHEMA,
+      facts,
+    };
+  }
+
   /** A draft recap's problems for a week (writer.js `problems`); none means it can be saved. */
   async checkRecap(weekParam, recap) {
+    if (ARTICLE_ID.test(weekParam ?? '')) return this.checkArticle(weekParam, recap);
     if (!weekParam || !WEEK.test(weekParam)) return { error: 'Bad week', status: 400 };
     const brief = await this.recapBrief(weekParam);
     if (brief.error) return brief;
@@ -963,12 +1048,14 @@ export class WriteRelay {
    * with its storyline changes (`ledgerAi:season:week`).
    */
   async saveRecap(weekParam, recap) {
+    if (ARTICLE_ID.test(weekParam ?? '')) return this.saveArticle(weekParam, recap);
     if (!weekParam || !WEEK.test(weekParam)) return { error: 'Bad week', status: 400 };
     const brief = await this.recapBrief(weekParam);
     if (brief.error) return brief;
     const found = problems(recap, brief);
     if (found.length) return { error: 'The recap has problems', problems: found, status: 422 };
     const { season, week } = brief;
+    const regEnd = this.history.season(season)?.regEnd || 14;
     const keep = {
       headline: recap.headline, intro: recap.intro, nextWeek: recap.nextWeek,
       matchups: recap.matchups.map(({ headline, winner, loser, text }) => ({ headline, winner, loser, text })),
@@ -976,8 +1063,30 @@ export class WriteRelay {
       ledger: recap.ledger.slice(0, 5).map(({ op, id, title, teams, text }) => ({ op, id, title: title ?? '', teams: Array.isArray(teams) ? teams : [], text: text ?? '' })),
     };
     this.setState(`ledgerAi:${season}:${week}`, keep.ledger.length ? keep.ledger : undefined);
-    const stored = { season, week, writtenAt: Date.now(), tone: this.env.RECAP_TONE || 'roast', recap: keep };
+    const stored = { season, week, writtenAt: Date.now(), tone: this.env.RECAP_TONE || 'roast', ...(week > regEnd && { round: roundName(week - regEnd) }), recap: keep };
     this.setState(`recap:${season}:${week}`, stored);
+    return stored;
+  }
+
+  /** An article's problems (writer.js `articleProblems`): the roundup is checked against its facts. */
+  async checkArticle(id, article) {
+    let facts;
+    if (id === 'roundup') {
+      const brief = await this.roundupBrief();
+      if (brief.error) return brief;
+      facts = brief.facts;
+    }
+    return { week: id, problems: articleProblems(id, article, { facts }) };
+  }
+
+  /** Keeps an article (the preview as posted, or the roundup once it passes its checks). */
+  async saveArticle(id, article) {
+    const checked = await this.checkArticle(id, article);
+    if (checked.error) return checked;
+    if (checked.problems.length) return { error: 'The article has problems', problems: checked.problems, status: 422 };
+    const season = Number(this.env.MFL_SEASON);
+    const stored = { season, week: id, article: true, label: ARTICLES[id].label, writtenAt: Date.now(), tone: this.env.RECAP_TONE || 'roast', recap: keepArticle(article) };
+    this.setState(`recap:${season}:${id}`, stored);
     return stored;
   }
 

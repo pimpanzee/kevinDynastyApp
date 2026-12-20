@@ -156,6 +156,8 @@ async function relay(request, url, env, cors) {
       Authorization: request.headers.get('Authorization') ?? '',
       // For the sign-in rate limit.
       'X-Client-IP': request.headers.get('CF-Connecting-IP') ?? 'unknown',
+      // The relay's public address, for links in the recap brief's instructions.
+      'X-Public-Origin': url.origin,
     },
     body: request.method === 'POST' ? await request.text() : undefined,
   });
