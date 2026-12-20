@@ -306,6 +306,59 @@ const possessive = (name) => (name.endsWith('s') ? `${name}'` : `${name}'s`);
 const playerLabel = (p) => `${p.name} (${[p.pos, p.team].filter(Boolean).join(', ')})`;
 
 /**
+ * A playoff week's round, from how many weeks past the regular season it is
+ * (league-playoff-format: 6 teams, wild card, semifinals, final and a 3rd
+ * place game). `kind` is MFL's bracket name for the game.
+ */
+export function roundName(n, kind = 'Playoffs') {
+  if (/3rd/i.test(kind)) return '3rd place game';
+  return ['', 'Wild card round', 'Semifinals', 'Championship'][n] ?? 'Playoffs';
+}
+
+/**
+ * Where the playoffs stand after a playoff week: who had the bye, who's out,
+ * who's left, the next round's games and, after the final, the champion.
+ * The bracket is fixed: each conference's bye team plays the winner of its
+ * conference's wild card game; the semifinal winners play for the title and
+ * the losers for 3rd. `thisWeek` are history rows for the week.
+ */
+export function playoffBracket({ week, regEnd, thisWeek, log, shape, divisionNames = {}, team }) {
+  const n = week - regEnd;
+  const final = leagueStandings(log, regEnd, shape);
+  const picture = playoffPicture(final, divisionNames) ?? [];
+  const confOf = Object.fromEntries(final.map((r) => [r.fid, r.conference]));
+  const games = thisWeek.map(([, , h, hs, a, as, kind]) => {
+    const [w, l] = hs >= as ? [h, a] : [a, h];
+    return { w, l, kind, title: kind === 'Playoffs' };
+  });
+  const main = games.filter((g) => g.title);
+  const facts = {};
+  const nextPairs = [];
+  if (n === 1) {
+    const byes = picture.map((c) => c.bye).filter(Boolean);
+    facts.byes = byes.map(team);
+    for (const b of byes) {
+      const g = main.find((x) => confOf[x.w] != null && confOf[x.w] === confOf[b]);
+      if (g) nextPairs.push([b, g.w, 'Semifinal']);
+    }
+  }
+  if (n === 2 && main.length === 2) {
+    nextPairs.push([main[0].w, main[1].w, 'Championship'], [main[0].l, main[1].l, '3rd place game']);
+  }
+  if (n < 3) facts.eliminated = main.map((g) => team(g.l));
+  if (n < 3) facts.stillAlive = [...new Set([...(facts.byes ?? []), ...main.map((g) => team(g.w))])];
+  const title = n >= 3 && main[0];
+  const third = games.find((g) => /3rd/i.test(g.kind));
+  if (title) Object.assign(facts, { champion: team(title.w), runnerUp: team(title.l) });
+  if (third) facts.thirdPlace = team(third.w);
+  const round = roundName(n);
+  const note = 'Playoff week: these are the playoff games (losers of "Playoffs" games are eliminated; ' +
+    'a "3rd place game" is for 3rd). Teams not in results are on a bye or their season is over: don\'t roast them for not playing. ' +
+    (n >= 3 ? 'This was the final week: crown the champion.' : 'nextWeek is the next round.');
+  return { round, note, facts, nextPairs };
+}
+
+/**
  * The fact sheet for one week.
  *
  * - `history`: { games: [[season, week, home, hs, away, as, kind]] } — every stored game.
@@ -351,6 +404,7 @@ export function buildFacts({ season, week, history, teams, names, players, moves
       return {
         winner: team(wid), loser: team(lid), score: `${r1(ws)}–${r1(ls)}`, margin: r1(ws - ls), tie: hs === as,
         playoff: kind !== 'regular' ? kind : undefined,
+        ...(kind !== 'regular' && { round: roundName(week - regEnd, kind) }),
         seriesBefore: complete ? `${team(wid)} ${s.w}-${s.l}${s.t ? `-${s.t}` : ''} all-time vs ${team(lid)}` : undefined,
         ...(vpWeek && kind === 'regular' && { victoryPoints: `${vpLine(wid, hs === as ? 'T' : 'W')}; ${vpLine(lid, hs === as ? 'T' : 'L')}` }),
       };
@@ -377,7 +431,9 @@ export function buildFacts({ season, week, history, teams, names, players, moves
   }
 
   // Players: the week's best starters, bench points that stayed on the bench.
-  const rosters = Object.fromEntries(Object.entries(teams).map(([fid, weeks]) => [fid, parsePlayers(weeks[week])]));
+  // Only teams with a game this week: in the playoffs most teams are done.
+  const playing_ = new Set(scores.map(([fid]) => fid));
+  const rosters = Object.fromEntries(Object.entries(teams).filter(([fid]) => playing_.has(fid)).map(([fid, weeks]) => [fid, parsePlayers(weeks[week])]));
   const starters = Object.entries(rosters).flatMap(([fid, ps]) => ps.filter((p) => p.starter).map((p) => ({ fid, ...p })));
   const topPlayers = starters.sort((a, b) => b.score - a.score).slice(0, 5)
     .map((p) => ({ player: players[p.id] ? playerLabel(players[p.id]) : `player ${p.id}`, team: team(p.fid), points: r1(p.score) }));
@@ -625,9 +681,11 @@ export function buildFacts({ season, week, history, teams, names, players, moves
   const rebuildingNames = new Set([...rebuilding].map(team));
   for (const t of tradeScoreboard) for (const side of t.sides) if (rebuildingNames.has(side.team)) side.rebuilding = true;
 
-  const nextWeek = next.map(([h, a]) => {
+  const bracket = week > regEnd ? playoffBracket({ week, regEnd, thisWeek, log, shape, divisionNames, team }) : null;
+  const nextGames = bracket ? bracket.nextPairs : next;
+  const nextWeek = nextGames.map(([h, a, label]) => {
     const s = series(history.games, h, a, season, week + 1);
-    return { game: `${brief(h)} vs ${brief(a)}`, series: complete ? `${team(h)} ${s.w}-${s.l}${s.t ? `-${s.t}` : ''} all-time` : undefined };
+    return { game: label ? `${label}: ${team(h)} vs ${team(a)}` : `${brief(h)} vs ${brief(a)}`, series: complete ? `${team(h)} ${s.w}-${s.l}${s.t ? `-${s.t}` : ''} all-time` : undefined };
   });
 
   return {
@@ -639,7 +697,9 @@ export function buildFacts({ season, week, history, teams, names, players, moves
     topPlayers, duds, bigBusts, bigBooms, injuredStarters, byeStarters, benchMisses, bestLineups,
     salaryBusts, bargains, revenge, droppedAndWentOff,
     streaks,
-    standingsNote: usesVp
+    standingsNote: week > regEnd
+      ? 'Playoff week: no victory points or median this week. "standings" are the final regular season (by VP), shown for reference only.'
+      : usesVp
       ? 'The league is ranked by victory points (VP), not win-loss record. Each week a team gets 1 VP for winning its game ' +
         'and 1 VP for a top-half score (beating the weekly median), so a team can lose and still get 1 VP, or win and get only 1. ' +
         '"record" is head-to-head games only; "medianRecord" is weeks in the top half / bottom half. Order is VP, then win %, then points for; ' +
@@ -652,6 +712,7 @@ export function buildFacts({ season, week, history, teams, names, players, moves
       playoffPicture: playoffPictureOut,
     }),
     ...(rankings && { rankings }),
+    ...(bracket && { playoffNote: bracket.note, playoffRound: bracket.round, ...bracket.facts }),
     ...(rebuilding.size && { rebuildingTeams: [...rebuildingNames] }),
     ...(week === 1 && { movesNote: 'Week 1 trades and waiver adds include the whole offseason.' }),
     trades, waivers, tradeScoreboard,
