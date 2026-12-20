@@ -75,6 +75,8 @@ export interface WeekView {
   playersLeft: string;
   /** Index 0 is the user's own matchup. */
   matchups: MatchupView[];
+  /** Title-bracket weeks: seeds on a bye, scored like everyone else, and who they play next ("Plays X or Y in week 16"). */
+  byes?: Array<{ side: SideView; next: string }>;
   /** The user's franchise, for the live overlay's yet-to-play count. */
   myFranchiseId: string;
   weeks: WeekOption[];

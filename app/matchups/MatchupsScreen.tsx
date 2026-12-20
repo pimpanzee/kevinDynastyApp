@@ -110,6 +110,9 @@ export default function MatchupsScreen({ view: built, playoffWeek = false, playo
         {rest.map((m) => (
           <GameRow key={m.index} m={m} state={gameState(view.phase, m)} href={`/matchups/${view.week}/${m.index}/`} />
         ))}
+        {view.byes?.map((b) => (
+          <ByeRow key={b.side.franchiseId} side={b.side} next={b.next} state={view.phase === 'pre' ? 'future' : view.phase === 'final' || b.side.done ? 'past' : 'active'} mine={b.side.franchiseId === team} />
+        ))}
       </div>
 
       <BottomNav />
@@ -223,6 +226,37 @@ function GameRow({ m, state, href }: { m: MatchupView; state: GameState; href: s
         </div>
       )}
       {state === 'past' && <div style={{ marginTop: 6, font: DISPLAY(10), letterSpacing: '.12em', color: 'var(--ink-3)' }}>FINAL</div>}
+    </Link>
+  );
+}
+
+/**
+ * A seed on a playoff bye, laid out like a game with the opponent's half
+ * empty, so you can see how your score stacks up against the teams waiting
+ * in the next round. Opens the team's page (there's no matchup to open).
+ */
+function ByeRow({ side, next, state, mine }: { side: SideView; next: string; state: GameState; mine: boolean }) {
+  const { num, proj } = scoreLines(side, state);
+  return (
+    <Link href={`/league/team/${side.franchiseId}/`} aria-label={`${side.name}, bye this week, ${num}. ${next}`} style={{ display: 'block', padding: '8px 16px 9px', borderBottom: '1px solid var(--line)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr auto', alignItems: 'center', gap: 10, minHeight: 36 }}>
+        <TeamAvatar name={side.name} icon={side.icon ?? null} size={28} mine={mine} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ font: '600 14px/1.2 var(--font-body)', color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{side.name}</div>
+          <div style={{ font: '500 11px/1.2 var(--font-body)', color: 'var(--ink-3)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{state === 'active' ? side.meta : recordOnly(side.meta)}</div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ font: DISPLAY(18), fontVariantNumeric: 'tabular-nums', color: 'var(--ink)' }}>{num}</div>
+          {proj && <div style={{ font: '500 11px/1.2 var(--font-body)', color: 'var(--ink-3)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{proj}</div>}
+        </div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr', alignItems: 'center', gap: 10, minHeight: 36 }}>
+        <span aria-hidden style={{ width: 28, height: 28, borderRadius: 2, border: '1px dashed var(--line)', boxSizing: 'border-box' }} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ font: '600 14px/1.2 var(--font-body)', color: 'var(--ink-3)' }}>Bye week</div>
+          <div style={{ font: '500 11px/1.2 var(--font-body)', color: 'var(--ink-3)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{next}</div>
+        </div>
+      </div>
     </Link>
   );
 }
