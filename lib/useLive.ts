@@ -85,8 +85,10 @@ export function sleeperIdsOf(ids: Record<string, [string, string]> | undefined):
  * Box-score stats for a week while one of `spans` contains now and the tab is
  * visible: through the relay's /stats (Sleeper re-read every ~15 s, only
  * `players`), or straight from Sleeper's `url` when no relay is configured or
- * the relay fails. Null outside games, on a simulated clock (no spans), or
- * until the first read lands.
+ * the relay fails. Outside the slates it reads once on open (and on return
+ * to the tab) once the week's first game has started, so finished games show
+ * their final stats. Null before the week's first kickoff, on a simulated
+ * clock (no spans), or until the first read lands.
  */
 export function useLiveStats(
   week: number,
@@ -123,7 +125,15 @@ export function useLiveStats(
 
     const poll = async (force = false) => {
       const now = Date.now();
-      if (document.hidden || !spans.some(([start, end]) => now >= start && now <= end)) return;
+      if (document.hidden) return;
+      // Between slates (Saturday night, Sunday night) the page still needs one
+      // read: the build's stats are from whenever it last ran, often mid-game,
+      // so without it a finished game's breakdown is stale and the rest of his
+      // score shows as "Other". On open or return to the tab, read once if any
+      // slate has started; the 15 s polling stays inside the slates.
+      const inSlate = spans.some(([start, end]) => now >= start && now <= end);
+      const started = spans.some(([start]) => now >= start);
+      if (!inSlate && !(force && started)) return;
       if (!relayUrl && !force && now - last < DIRECT_STATS_POLL_MS - 1000) return;
       try {
         const body = await read();
