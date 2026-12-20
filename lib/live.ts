@@ -133,6 +133,7 @@ export function applyLiveToWeek(view: WeekView, live: LiveData): WeekView {
     if (m.isMine) myYtp = s.h.view.franchiseId === view.myFranchiseId ? s.h.ytp : s.a.ytp;
     return { ...m, final: s.decided, home: s.h.view, away: s.a.view, bar: s.bar, tail: s.decided ? 'FINAL' : null };
   });
+  const byes = view.byes?.map((b) => ({ ...b, side: liveSide(b.side, live.franchises[b.side.franchiseId])?.view ?? b.side }));
   return {
     ...view,
     phase: 'live',
@@ -140,6 +141,7 @@ export function applyLiveToWeek(view: WeekView, live: LiveData): WeekView {
     clock: formatClock(new Date(live.fetchedAt)),
     playersLeft: `${myYtp} YET TO PLAY`,
     matchups,
+    ...(byes ? { byes } : {}),
   };
 }
 
@@ -293,7 +295,8 @@ export function applyLineupsToWeek(view: WeekView, live: LiveData): WeekView {
     [home.win, away.win] = winPct(home.scoreValue, away.scoreValue);
     return { ...m, home, away };
   });
-  return { ...view, matchups };
+  const byes = view.byes?.map((b) => ({ ...b, side: preSide(b.side, startersOf(live.franchises[b.side.franchiseId]))?.view ?? b.side }));
+  return { ...view, matchups, ...(byes ? { byes } : {}) };
 }
 
 const POSITION_ORDER = ['QB', 'RB', 'WR', 'TE'];

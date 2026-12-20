@@ -540,20 +540,20 @@ function asArray(x) {
  */
 function normalise(week, live) {
   const franchises = {};
-  for (const m of asArray(live?.matchup)) {
-    for (const f of asArray(m.franchise)) {
-      const players = {};
-      for (const p of asArray(f.players?.player)) {
-        players[p.id] = [Number(p.score) || 0, p.status === 'starter' ? 1 : 0, Number(p.gameSecondsRemaining) || 0];
-      }
-      franchises[f.id] = {
-        score: Number(f.score) || 0,
-        ytp: Number(f.playersYetToPlay) || 0,
-        playing: Number(f.playersCurrentlyPlaying) || 0,
-        secondsRemaining: Number(f.gameSecondsRemaining) || 0,
-        players,
-      };
+  // Teams without a game (playoff byes) sit outside the matchups but still score.
+  const sides = asArray(live?.matchup).flatMap((m) => asArray(m.franchise)).concat(asArray(live?.franchise));
+  for (const f of sides) {
+    const players = {};
+    for (const p of asArray(f.players?.player)) {
+      players[p.id] = [Number(p.score) || 0, p.status === 'starter' ? 1 : 0, Number(p.gameSecondsRemaining) || 0];
     }
+    franchises[f.id] = {
+      score: Number(f.score) || 0,
+      ytp: Number(f.playersYetToPlay) || 0,
+      playing: Number(f.playersCurrentlyPlaying) || 0,
+      secondsRemaining: Number(f.gameSecondsRemaining) || 0,
+      players,
+    };
   }
   return { week, franchises };
 }

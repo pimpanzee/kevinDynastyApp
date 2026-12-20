@@ -72,7 +72,12 @@ export interface ResultSide {
 }
 
 interface RawResults {
-  weeklyResults?: { week?: string; matchup?: RawResultMatchup | RawResultMatchup[] };
+  weeklyResults?: {
+    week?: string;
+    matchup?: RawResultMatchup | RawResultMatchup[];
+    /** Teams without a game this week (playoff byes, teams out of the bracket): MFL still scores their lineups. */
+    franchise?: RawResultSide | RawResultSide[];
+  };
 }
 interface RawResultMatchup { franchise?: RawResultSide | RawResultSide[] }
 interface RawResultSide {
@@ -105,6 +110,19 @@ function hasUnpostedTotals(body: RawResults): boolean {
  * lineups and scores still change.
  */
 export async function getWeeklyResults(week: number, settled = true, season: string = SEASON): Promise<ResultSide[][] | null> {
+  return (await loadResults(week, settled, season))?.pairs ?? null;
+}
+
+/**
+ * Box scores for the teams with no game in a week (a playoff bye, or out of
+ * the bracket), keyed by franchise id. Same call and cache as getWeeklyResults.
+ */
+export async function getUnpairedResults(week: number, settled = true, season: string = SEASON): Promise<Map<string, ResultSide>> {
+  const solo = (await loadResults(week, settled, season))?.solo ?? [];
+  return new Map(solo.map((side) => [side.franchiseId, side]));
+}
+
+async function loadResults(week: number, settled: boolean, season: string): Promise<{ pairs: ResultSide[][]; solo: ResultSide[] } | null> {
   try {
     const body = await mflGet<RawResults>('weeklyResults', {
       params: { W: week },
@@ -119,26 +137,26 @@ export async function getWeeklyResults(week: number, settled = true, season: str
     if (matchups.length === 0) return null;
 
     const unposted = hasUnpostedTotals(body);
-    const parsed = matchups.map((m) =>
-      asArray(m.franchise).map((f): ResultSide => {
-        const players = asArray(f.player)
-          .filter((p) => p.id)
-          .map((p) => ({
-            playerId: p.id as string,
-            score: num(p.score),
-            started: p.status === 'starter',
-          }));
-        if (!unposted) {
-          return { franchiseId: f.id ?? '', isHome: f.isHome === '1', score: num(f.score), optPts: num(f.opt_pts), result: f.result ?? '', players };
-        }
-        const score = Math.round(players.filter((p) => p.started).reduce((t, p) => t + p.score, 0) * 100) / 100;
-        return { franchiseId: f.id ?? '', isHome: f.isHome === '1', score, optPts: num(f.opt_pts), result: '', players, provisional: true };
-      }),
-    );
+    const side = (f: RawResultSide): ResultSide => {
+      const players = asArray(f.player)
+        .filter((p) => p.id)
+        .map((p) => ({
+          playerId: p.id as string,
+          score: num(p.score),
+          started: p.status === 'starter',
+        }));
+      if (!unposted) {
+        return { franchiseId: f.id ?? '', isHome: f.isHome === '1', score: num(f.score), optPts: num(f.opt_pts), result: f.result ?? '', players };
+      }
+      const score = Math.round(players.filter((p) => p.started).reduce((t, p) => t + p.score, 0) * 100) / 100;
+      return { franchiseId: f.id ?? '', isHome: f.isHome === '1', score, optPts: num(f.opt_pts), result: '', players, provisional: true };
+    };
+    const parsed = matchups.map((m) => asArray(m.franchise).map(side));
 
     // A scheduled-but-unplayed week comes back with pairings and no players.
     const hasDetail = parsed.some((m) => m.some((f) => f.players.length > 0));
-    return hasDetail ? parsed : null;
+    if (!hasDetail) return null;
+    return { pairs: parsed, solo: asArray(body.weeklyResults?.franchise).filter((f) => f.id).map(side) };
   } catch (e) {
     if (isNotYetAvailable(e)) return null;
     throw e;

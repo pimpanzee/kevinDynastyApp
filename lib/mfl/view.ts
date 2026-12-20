@@ -7,7 +7,7 @@ import type {
 import { formatClock, formatKickoff, isSimulated, resolveNow } from './clock';
 import { getLeague, type League } from './league';
 import { bestLineup, sumPoints } from './lineup';
-import { getLeagueSchedule, getWeeklyResults, type ResultSide } from './matchups';
+import { getLeagueSchedule, getUnpairedResults, getWeeklyResults, type ResultSide } from './matchups';
 import { getInjuries } from './injuries';
 import { lineupIssue, type LineupProblem } from '@/lib/lineupAlerts';
 import { getPlayers, lookup, type Player } from './players';
@@ -16,7 +16,7 @@ import { currentWeek, displayWeek, gameState, getNflSchedule, lastCompletedWeek,
 import { getProjections, getSeasonPoints } from './scores';
 import { scoreBreakdown, statLine, type Breakdown, type RuleSet, type Stats } from '@/lib/scoring';
 import { getScoringRules, getSleeperIds, getWeekStats, sleeperScoresUrl, sleeperStatsUrl } from '@/lib/stats/sleeper';
-import { getPlayoffOdds, PAYOUTS } from './playoffOdds';
+import { getBracket, getPlayoffOdds, PAYOUTS } from './playoffOdds';
 import { computeStandings, gamesBack, sortDivision, vpBack, type StandingsRow } from './standings';
 
 /**
@@ -221,6 +221,8 @@ export async function getWeekView(week: number | undefined, nowOverride?: string
 
   const byFranchise = new Map<string, ResultSide>();
   for (const m of boxes ?? []) for (const side of m) byFranchise.set(side.franchiseId, side);
+  // Teams without a game still have a lineup and a score (playoff byes).
+  if (boxes) for (const [id, side] of await getUnpairedResults(target, phase === 'final')) byFranchise.set(id, side);
 
   // Each side's starters, for lineup alerts.
   const starterIds = new Map<string, string[]>();
@@ -324,6 +326,18 @@ export async function getWeekView(week: number | undefined, nowOverride?: string
     };
   });
 
+  const byes = target > ctx.league.lastRegularSeasonWeek
+    ? (await playoffByes(ctx, target, pairs, byFranchise, phase)).map(({ id, next }) => {
+        const side = build(id);
+        if (pollWindow) side.view.projections = projectionMap(id, rosters, projections);
+        if (phase !== 'pre') {
+          side.view.projectedFinal = side.projectedFinal;
+          side.view.done = phase === 'final' || (side.yetToPlay === 0 && side.projectedFinal - side.live < 0.01);
+        }
+        return { side: side.view, next };
+      })
+    : [];
+
   // The user's own matchup leads, matching the design and the detail pager.
   matchups.sort((a, b) => Number(b.isMine) - Number(a.isMine));
   matchups.forEach((m, i) => (m.index = i));
@@ -367,12 +381,52 @@ export async function getWeekView(week: number | undefined, nowOverride?: string
     head: phase === 'live' ? 'LIVE' : phase === 'final' ? 'FINAL' : `KICKOFF ${kickoffLabel}`,
     playersLeft: phase === 'final' ? '' : `${myYtp} YET TO PLAY`,
     matchups,
+    ...(byes.length ? { byes } : {}),
     myFranchiseId: FRANCHISE_ID,
     weeks: weekOptions(ctx, await weekNotes(ctx)),
     simulatedAt: ctx.simulatedAt,
     liveWindow: pollWindow,
     scoring: pollWindow ? await listScoring(target, allPlayerIds, ctx) : undefined,
   };
+}
+
+/**
+ * A title-bracket week's byes: the seeds MFL has placed straight into the next
+ * round who have no game this week, each with who they'll face ("Nosmo King or
+ * Team Estelle", or the winner once this week is final). Empty before the
+ * commissioner seeds the bracket.
+ */
+async function playoffByes(
+  ctx: Context,
+  week: number,
+  pairs: Array<{ franchiseIds: [string, string] }>,
+  results: Map<string, ResultSide>,
+  phase: Phase,
+): Promise<Array<{ id: string; next: string }>> {
+  const { games } = await getBracket();
+  if (!games.some((g) => g.week === week)) return [];
+  const nextWeek = Math.min(...games.filter((g) => g.week > week).map((g) => g.week));
+  const playing = new Set(pairs.flatMap((p) => p.franchiseIds));
+  const name = (id: string) => ctx.league.franchises.find((f) => f.id === id)?.name ?? id;
+  const out: Array<{ id: string; next: string }> = [];
+  for (const g of games.filter((x) => x.week === nextWeek)) {
+    for (const [mine, other] of [[g.home, g.away], [g.away, g.home]] as const) {
+      if (!('seed' in mine) || !mine.franchiseId || playing.has(mine.franchiseId)) continue;
+      let opp = '';
+      if ('seed' in other) opp = other.franchiseId ? name(other.franchiseId) : '';
+      else {
+        const feeder = games.find((x) => x.id === other.winnerOf);
+        const ids = feeder ? [feeder.home, feeder.away].map((s) => ('seed' in s ? s.franchiseId : undefined)) : [];
+        if (ids.length === 2 && ids[0] && ids[1]) {
+          const [a, b] = [results.get(ids[0])?.score, results.get(ids[1])?.score];
+          // MFL gives a tie to the home side.
+          opp = phase === 'final' && a !== undefined && b !== undefined ? name(b > a ? ids[1] : ids[0]) : `${name(ids[0])} or ${name(ids[1])}`;
+        }
+      }
+      out.push({ id: mine.franchiseId, next: opp ? `Plays ${opp} in week ${nextWeek}` : `Plays in week ${nextWeek}` });
+    }
+  }
+  return out;
 }
 
 /**

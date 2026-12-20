@@ -107,7 +107,7 @@ const DEFAULT_BRACKET: BracketGame[] = [
 ];
 
 /** The championship bracket from MFL; the default when it can't be read. */
-async function getBracket(): Promise<{ games: BracketGame[]; teams: number }> {
+export async function getBracket(): Promise<{ games: BracketGame[]; teams: number }> {
   try {
     const list = await mflGet<RawBrackets>('playoffBrackets', { ttl: TTL.LEAGUE, season: SEASON });
     const brackets = asArray(list.playoffBrackets?.playoffBracket);
