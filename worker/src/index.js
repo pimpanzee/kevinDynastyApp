@@ -66,6 +66,8 @@ const ESPN_NEWS = 'https://site.api.espn.com/apis/fantasy/v2/games/ffl/news/play
 
 /** How often to re-read Sleeper's live stats, however many people are watching. */
 const STATS_TTL_MS = 10 * 1000;
+/** Past this, a held copy of Sleeper's stats is too old to beat MFL (as in lib/useLive.ts). */
+const STATS_STALE_MS = 90 * 1000;
 /** Players one /stats request may ask for (a whole league's rosters is ~300). */
 const MAX_STATS_IDS = 500;
 
@@ -407,8 +409,11 @@ export class LiveScores {
     if (live && ctx.rules) {
       try {
         const stats = await this.statsEntry(week);
-        live = { ...live, payload: withSleeper(live.payload, [me, opp], ctx, stats.stats) };
-        statsAt = stats.fetchedAt;
+        // An old copy means Sleeper stopped answering: MFL's scores beat frozen ones.
+        if (Date.now() - stats.fetchedAt <= STATS_STALE_MS) {
+          live = { ...live, payload: withSleeper(live.payload, [me, opp], ctx, stats.stats) };
+          statsAt = stats.fetchedAt;
+        }
       } catch {
         // Sleeper unavailable: MFL's live scores alone.
       }

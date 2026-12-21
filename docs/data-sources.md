@@ -70,6 +70,15 @@ for a whole league instead of ~0.5 MB). Without a relay, or if it fails, the
 browser reads Sleeper directly every 2 min. All of it pauses when the tab is
 hidden and re-reads when it becomes visible.
 
+Sleeper down mid-game: the relay keeps serving its last good copy with its
+`fetchedAt`. Once the newest stats a page holds are over 90 s old (3 min when
+read straight from Sleeper), `useLiveStats` reports `down` and drops them, so
+live points are MFL's alone until Sleeper answers again; the relay's `/mine`
+(Home Screen widget) skips stats past 90 s the same way. The stamp under live
+scores says which source is on: "Live from Sleeper · 12s ago" (ⓘ explains the
+~2 min head start), or "Sleeper isn't answering · MFL scores" in orange
+(`components/LiveStamp.tsx`).
+
 ### Other places points appear
 
 | Where | Points from |
@@ -231,7 +240,7 @@ Sleeper stats copy (`withSleeper` in `worker/src/index.js`, scored by
 | Site build | Push to `main`, hourly cron (GitHub skips hours), manual, and relay rebuilds (`worker/src/siteRefresh.js`) within 15 min of: a roster move, a week's last kickoff + 4 h 10 min (results, standings, playoff odds, rankings), 00:05 ET Wednesday (Matchups moves to the next week), a stat correction |
 | Relay `/live` MFL `liveScoring` | One shared copy, refreshed at most every 90 s (`CACHE_SECONDS`); last good copy served "stale" on errors; 2 min backoff after a 429 |
 | Browser poll of relay `/live` | 60 s during game windows, 2 min otherwise, until the week is over |
-| Relay `/stats` Sleeper live stats | One shared copy, re-read at most every 10 s (`STATS_TTL_MS`), past Sleeper's CDN cache; last good copy on errors |
+| Relay `/stats` Sleeper live stats | One shared copy, re-read at most every 10 s (`STATS_TTL_MS`), past Sleeper's CDN cache; last good copy on errors (pages ignore it once over 90 s old) |
 | Browser poll of relay `/stats` | 15 s during game windows (straight from Sleeper every 2 min without a relay) |
 | Browser poll of Sleeper scores | 2 min during game windows |
 | Browser poll of ESPN scoreboard | 30 s during game windows |

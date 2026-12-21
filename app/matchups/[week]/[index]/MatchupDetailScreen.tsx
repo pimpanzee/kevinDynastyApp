@@ -80,7 +80,7 @@ function status(p: BoxPlayerView): { text: string; live: boolean } {
 
 export default function MatchupDetailScreen({ view: built, weeks }: { view: MatchupDetailView; weeks: WeekOption[] }) {
   const live = useLive(built.week, built.liveWindow);
-  const stats = useLiveStats(built.week, built.scoring?.statsUrl, built.scoring?.players, built.liveWindow);
+  const feed = useLiveStats(built.week, built.scoring?.statsUrl, built.scoring?.players, built.liveWindow);
   const nfl = useNflScores(built.scoresUrl, built.liveWindow);
   const game = (p: BoxPlayerView) => gameLine(p, nfl, !!built.simulatedAt);
   const sits = useSituations(built.season, built.week, built.liveWindow, !!built.simulatedAt);
@@ -92,7 +92,7 @@ export default function MatchupDetailScreen({ view: built, weeks }: { view: Matc
   const team = useMyTeam(built.myFranchiseId);
   const isMine = built.home.franchiseId === team || built.away.franchiseId === team;
   // Your own matchup always has you on the left, home or away.
-  const view = detailMineOnLeft(stats ? applyStatsToDetail(scored, stats) : scored, team);
+  const view = detailMineOnLeft(feed.stats ? applyStatsToDetail(scored, feed.stats) : scored, team);
   const mySide: Side | null = view.home.franchiseId === team ? 'home' : view.away.franchiseId === team ? 'away' : null;
   const final = view.tag === 'FINAL';
   const pre = view.tag.startsWith('KICKOFF');
@@ -156,7 +156,7 @@ export default function MatchupDetailScreen({ view: built, weeks }: { view: Matc
       {rivalryOpen && <RivalryCard us={rivalryHome} them={rivalryAway} cut={rivalryCut} mine={mySide === 'home'} onClose={() => setRivalryOpen(false)} />}
 
       <div style={{ flex: 1, overflow: 'auto' }}>
-        {live?.started && view.tag === 'LIVE' && <LiveStamp fetchedAt={live.fetchedAt} stale={live.stale} style={{ paddingBottom: 0 }} />}
+        {live?.started && view.tag === 'LIVE' && <LiveStamp fetchedAt={live.fetchedAt} stale={live.stale} feed={feed} style={{ paddingBottom: 0 }} />}
         {/* Only starters whose games haven't kicked off are flagged, so there's always something to fix: tap to set your lineup. */}
         {alerts.length > 0 && (
           <Link href="/team/lineup/" aria-label={`Lineup alert: ${alertText}. Fix lineup`} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44, boxSizing: 'border-box', margin: '12px 16px 4px', padding: '8px 8px 8px 12px', background: 'var(--bg-100)', border: '1px solid var(--line)', borderRadius: 6, color: 'var(--ink)' }}>
