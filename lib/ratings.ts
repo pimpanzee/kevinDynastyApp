@@ -1,7 +1,7 @@
 import { FRANCHISE_ID } from '@/lib/config';
 import { resolveNow } from '@/lib/mfl/clock';
 import { getLeague } from '@/lib/mfl/league';
-import { getUnpairedResults, getWeeklyResults } from '@/lib/mfl/matchups';
+import { getWeeklyResults } from '@/lib/mfl/matchups';
 import { getNflSchedule, lastCompletedWeek } from '@/lib/mfl/schedule';
 import type { RatingsView } from '@/lib/types';
 
@@ -16,9 +16,10 @@ import type { RatingsView } from '@/lib/types';
  * - ALL-PLAY: the record from playing every other team every week.
  * - LUCK: actual wins − all-play expected wins.
  *
- * Playoff weeks count too. Every team still posts a score then (bye and
- * out-of-bracket teams included), so scoring, efficiency and all-play use
- * every team's score; wins, ELO and luck move only on real head-to-head games.
+ * Playoff weeks count too, but only for teams in a real game that week.
+ * Bye and out-of-bracket teams often leave lineups unset, so their scores are
+ * skipped and their numbers stay where the last game they played left them.
+ * All-play in a playoff week compares only the teams that played.
  */
 
 interface Tally { pf: number; pp: number; wins: number; games: number; apW: number; apL: number; apT: number; elo: number; scores: number[] }
@@ -34,8 +35,7 @@ async function tallyThrough(week: number, ids: string[], startWeek: number) {
   for (let w = startWeek; w <= week; w++) {
     const results = await getWeeklyResults(w);
     if (!results) continue;
-    const solo = await getUnpairedResults(w);
-    const sides = [...results.flat(), ...solo.values()];
+    const sides = results.flat();
     for (const s of sides) {
       const x = t.get(s.franchiseId);
       if (!x) continue;
