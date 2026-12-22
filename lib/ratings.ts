@@ -1,7 +1,7 @@
 import { FRANCHISE_ID } from '@/lib/config';
 import { resolveNow } from '@/lib/mfl/clock';
 import { getLeague } from '@/lib/mfl/league';
-import { getWeeklyResults } from '@/lib/mfl/matchups';
+import { getUnpairedResults, getWeeklyResults } from '@/lib/mfl/matchups';
 import { getNflSchedule, lastCompletedWeek } from '@/lib/mfl/schedule';
 import type { RatingsView } from '@/lib/types';
 
@@ -15,6 +15,10 @@ import type { RatingsView } from '@/lib/types';
  *   the loser, K = 32 scaled by margin (ln(|margin| + 1) / 2, kept to 0.5–1.5).
  * - ALL-PLAY: the record from playing every other team every week.
  * - LUCK: actual wins − all-play expected wins.
+ *
+ * Playoff weeks count too. Every team still posts a score then (bye and
+ * out-of-bracket teams included), so scoring, efficiency and all-play use
+ * every team's score; wins, ELO and luck move only on real head-to-head games.
  */
 
 interface Tally { pf: number; pp: number; wins: number; games: number; apW: number; apL: number; apT: number; elo: number; scores: number[] }
@@ -30,7 +34,8 @@ async function tallyThrough(week: number, ids: string[], startWeek: number) {
   for (let w = startWeek; w <= week; w++) {
     const results = await getWeeklyResults(w);
     if (!results) continue;
-    const sides = results.flat();
+    const solo = await getUnpairedResults(w);
+    const sides = [...results.flat(), ...solo.values()];
     for (const s of sides) {
       const x = t.get(s.franchiseId);
       if (!x) continue;
@@ -95,7 +100,7 @@ function powerRanks(t: Map<string, Tally>) {
 export async function getRatingsView(): Promise<RatingsView> {
   const now = resolveNow().getTime();
   const [league, nfl] = await Promise.all([getLeague(), getNflSchedule()]);
-  const done = Math.min(lastCompletedWeek(nfl, now), league.lastRegularSeasonWeek);
+  const done = Math.min(lastCompletedWeek(nfl, now), league.endWeek);
   const ids = league.franchises.map((f) => f.id);
   const t = await tallyThrough(done, ids, league.startWeek);
   const { pwr, rank } = powerRanks(t);
