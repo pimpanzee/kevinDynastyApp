@@ -64,7 +64,9 @@ rivalry records and the weekly recap (`src/history.js`):
 
 Each game is `[season, week, home, homeScore, away, awayScore, kind]`, where
 `kind` is `regular`, a playoff bracket's name (`Playoffs`, `3rd Place Game`)
-or `Consolation`. The relay fills it 8 MFL reads at a time from the
+or `Consolation`. This season's playoff games get their bracket names once
+the week is stored (the relay reads the brackets after each playoff week and
+relabels stored games; the champion is set after the final). The relay fills it 8 MFL reads at a time from the
 15-minute run, so after the first deploy it takes a few hours to reach 2021.
 Finished seasons are read once. This season adds each week once it's played
 and re-reads it every 6 hours for a week (stat corrections, which push a
@@ -80,7 +82,9 @@ moves, trades and waiver adds (with how each new player was used that week and a
 MFL projections on duds and bench calls, starters on a bye, revenge games against a former team, trade
 scoreboards, salary busts and bargains, the best possible lineup, season luck (record vs all-play) and
 dropped players who scored for someone else, future firsts and seconds that changed hands (latest
-week only, as owned now), and next week's games. It's built from the
+week only, as owned now), and next week's games with their head-to-head (all-time series, this
+season's meetings, every earlier postseason meeting) and, in playoff weeks, each team's postseason
+history (trips, playoff record, titles, how each run ended). It's built from the
 stored history plus the season's MFL trades, waiver adds and drops (split by
 time: after last week's games ended, up to the end of this week's), next week's schedule,
 the week's injury report, projections and NFL schedule, current salaries, and player names, and kept for 6 hours. It defaults to the last stored week.
@@ -136,8 +140,10 @@ plan (no API key or per-call cost), not by the relay. Each Tuesday it:
    lore. Both are kept out of this public repo and the relay;
    the brief's instructions tell the task where it is (`LORE_FILE`);
 3. writes the recap as JSON, under 500 words: headline, a short intro, a
-   headline and two or three lines per game, at most 3 storylines, next
-   week, and its own changes to the storyline ledger; after saving, it adds
+   headline and two or three lines per game, at most 3 storylines, a
+   preview of next week's games (every game in the playoffs, the best 2 in
+   the regular season; head-to-heads and postseason history, up to 70 words
+   each, not counted in the 500), and its own changes to the storyline ledger; after saving, it adds
    a lore bit only when something is truly juicy (most weeks, nothing).
    It also reads the league Slack (`SLACK_CHANNELS`, read only) for the
    week's drama;

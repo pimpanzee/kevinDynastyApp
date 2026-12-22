@@ -652,7 +652,7 @@ export class WriteRelay {
     const stored = Object.keys(info?.weeks ?? {}).map(Number);
     const week = weekParam ? Number(weekParam) : Math.max(0, ...stored);
     if (!stored.includes(week)) return { error: `Week ${week} isn't stored yet`, status: 404 };
-    const key = `facts2:${season}:${week}`;
+    const key = `facts3:${season}:${week}`;
     const cached = this.getState(key);
     if (cached && Date.now() - cached.at < 6 * 3600 * 1000) return cached.facts;
 
@@ -1057,7 +1057,8 @@ export class WriteRelay {
     const { season, week } = brief;
     const regEnd = this.history.season(season)?.regEnd || 14;
     const keep = {
-      headline: recap.headline, intro: recap.intro, nextWeek: recap.nextWeek,
+      headline: recap.headline, intro: recap.intro,
+      preview: recap.preview.map(({ game, headline, text }) => ({ game, headline, text })),
       matchups: recap.matchups.map(({ headline, winner, loser, text }) => ({ headline, winner, loser, text })),
       storylines: recap.storylines.map(({ title, text }) => ({ title, text })),
       ledger: recap.ledger.slice(0, 5).map(({ op, id, title, teams, text }) => ({ op, id, title: title ?? '', teams: Array.isArray(teams) ? teams : [], text: text ?? '' })),
