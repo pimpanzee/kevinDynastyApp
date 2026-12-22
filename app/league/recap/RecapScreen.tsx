@@ -48,7 +48,10 @@ interface WeekRecap {
     /** headline: the game's own headline (recaps from before it was added have none). */
     matchups: Array<{ headline?: string; winner: string; loser: string; text: string }>;
     storylines: Array<{ title: string; text: string }>;
-    nextWeek: string;
+    /** Next week's games, previewed (head-to-head and postseason history). */
+    preview?: Array<{ game: string; headline: string; text: string }>;
+    /** Recaps from before the preview: one line on next week's best game. */
+    nextWeek?: string;
 }
 
 type Team = { id: string; name: string; icon: string | null };
@@ -185,7 +188,35 @@ export default function RecapScreen({ franchises, myFranchiseId }: { franchises:
               </>
             )}
 
-            {data.recap.nextWeek && (
+            {data.recap.preview && data.recap.preview.length > 0 && (
+              <>
+                <SectionHead label={`UP NEXT · WEEK ${data.week + 1}`} right={`${data.recap.preview.length}`} />
+                {data.recap.preview.map((p, i) => {
+                  const [a, b] = p.game.split(/\s+vs\.?\s+/i);
+                  const ta = byName.get(a), tb = byName.get(b ?? '');
+                  const meIn = ta?.id === mine || tb?.id === mine;
+                  return (
+                    <section key={i} style={{ padding: '12px 16px 14px', borderBottom: '1px solid var(--line)', background: meIn ? 'var(--bg-200)' : undefined, boxShadow: meIn ? 'inset 3px 0 0 var(--volt)' : undefined }}>
+                      <h2 style={{ margin: '0 0 6px', font: DISPLAY(16, 800), lineHeight: 1.15, letterSpacing: '.02em', textTransform: 'uppercase', textWrap: 'balance' }}>
+                        {p.headline}
+                      </h2>
+                      {b ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 30 }}>
+                          <PreviewTeam team={ta} name={a} mine={mine} />
+                          <span style={{ font: DISPLAY(11), letterSpacing: '.1em', color: 'var(--ink-3)' }}>VS</span>
+                          <PreviewTeam team={tb} name={b} mine={mine} />
+                        </div>
+                      ) : (
+                        <div style={{ font: '600 13px/1.3 var(--font-body)', color: 'var(--ink-2)' }}>{p.game}</div>
+                      )}
+                      <p style={{ margin: '8px 0 0', font: '400 14px/1.45 var(--font-body)', color: 'var(--ink)' }}>{p.text}</p>
+                    </section>
+                  );
+                })}
+              </>
+            )}
+
+            {!data.recap.preview && data.recap.nextWeek && (
               <>
                 <SectionHead label={`UP NEXT · WEEK ${data.week + 1}`} />
                 <p style={{ margin: 0, padding: '10px 16px', font: '400 14px/1.45 var(--font-body)', color: 'var(--ink-2)' }}>{data.recap.nextWeek}</p>
@@ -213,6 +244,19 @@ function Side({ team, name, pts, won, mine }: { team?: Team; name: string; pts: 
       </TeamLink>
       <span style={{ font: DISPLAY(18, won ? 800 : 600), fontVariantNumeric: 'tabular-nums', color: won ? 'var(--ink)' : 'var(--ink-3)' }}>{pts}</span>
     </div>
+  );
+}
+
+function PreviewTeam({ team, name, mine }: { team?: Team; name: string; mine: string }) {
+  return (
+    <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+      <TeamLink id={team?.id} mine={mine}>
+        <TeamAvatar name={name} icon={team?.icon ?? null} size={24} mine={team?.id === mine} />
+      </TeamLink>
+      <TeamLink id={team?.id} mine={mine} style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', font: '600 14px/1.2 var(--font-body)' }}>
+        {name}
+      </TeamLink>
+    </span>
   );
 }
 

@@ -17,6 +17,10 @@ export const MAX_WORDS = 500;
 const MAX_GAME_WORDS = 75;
 const MAX_STORYLINES = 3;
 const MAX_GAME_HEADLINE = 70;
+/** The next-week preview sits after the recap and has its own length limit per game. */
+const MAX_PREVIEW_WORDS = 70;
+/** Regular season weeks preview only the best games; playoff weeks preview every game. */
+const MAX_REGULAR_PREVIEWS = 2;
 /** Projections and dollar figures the whole recap may quote: they're seasoning, not every game's punchline. */
 export const MAX_PROJECTIONS = 2;
 export const MAX_MONEY = 2;
@@ -71,7 +75,7 @@ export const TONES = {
 export const RECAP_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['headline', 'intro', 'matchups', 'storylines', 'nextWeek', 'ledger'],
+  required: ['headline', 'intro', 'matchups', 'storylines', 'preview', 'ledger'],
   properties: {
     headline: { type: 'string', description: 'One punchy line, under 90 characters.' },
     intro: { type: 'string', description: '2-3 sentences on the week as a whole.' },
@@ -100,7 +104,22 @@ export const RECAP_SCHEMA = {
         properties: { title: { type: 'string' }, text: { type: 'string' } },
       },
     },
-    nextWeek: { type: 'string', description: 'One sentence on next week\'s best game, or empty if there is none.' },
+    preview: {
+      type: 'array',
+      description:
+        'Next week\'s preview, from the facts\' "nextWeek". Playoff weeks: one entry per nextWeek game, in the same order. ' +
+        `Regular season: the ${MAX_REGULAR_PREVIEWS} best games at most. Empty when nextWeek is empty.`,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['game', 'headline', 'text'],
+        properties: {
+          game: { type: 'string', description: 'The two teams, as "Team A vs Team B".' },
+          headline: { type: 'string', description: `A few punchy words, under ${MAX_GAME_HEADLINE} characters.` },
+          text: { type: 'string', description: `2-3 sentences, under ${MAX_PREVIEW_WORDS} words: the head-to-head and the postseason history, with trash talk.` },
+        },
+      },
+    },
     ledger: {
       type: 'array',
       description:
@@ -149,6 +168,12 @@ export function instructions(tone, { finalWeek = false, relay = '' } = {}) {
       'the wild card round; "stillAlive" are the teams left. No victory points or median talk. After the final, ' +
       '"champion" is the league champion: the headline and intro crown them, and the 3rd place game gets its own (shorter) roast. ' +
       'Storylines in the playoffs are the title run and how the favorites fell, not the regular-season race.',
+    '- Preview: next week\'s games are in "nextWeek". Build each preview on the head-to-head: "series" (all-time), ' +
+      '"thisSeason" (their games this year) and "playoffMeetings" (every earlier postseason game between them). In playoff ' +
+      'weeks, "postseasonHistory" has each team\'s past trips, playoff record, titles and how each run ended: use it to ' +
+      'needle the team with the playoff scars and hype the one with the rings. A first postseason meeting or a first ' +
+      'trip is worth saying. One or two details per game; don\'t list the whole history. The preview doesn\'t count toward ' +
+      'the recap\'s word limit.',
     '- Carry the season\'s stories forward: tie this week to the ledger where it fits ("the skid hits six").',
     '- Keep it tight: pick the best one or two details for each game and leave the rest out, but every game gets a roast.',
     '- Check how new players were used: each trade and big waiver add has "thisWeek" (started, benched, or not ' +
@@ -219,7 +244,12 @@ const numbers = (text) => String(text).match(/\d+(?:\.\d+)?/g) ?? [];
 
 /** All the text the recap shows. */
 export function recapText(r) {
-  return [r.headline, r.intro, ...r.matchups.flatMap((m) => [m.headline ?? '', m.text]), ...r.storylines.flatMap((s) => [s.title, s.text]), r.nextWeek].join('\n');
+  return [r.headline, r.intro, ...r.matchups.flatMap((m) => [m.headline ?? '', m.text]), ...r.storylines.flatMap((s) => [s.title, s.text]), ...previewText(r)].join('\n');
+}
+
+/** The preview's text: its games' headlines and text (or an old recap's one-line nextWeek). */
+function previewText(r) {
+  return Array.isArray(r.preview) ? r.preview.flatMap((p) => [p.headline ?? '', p.text ?? '']) : [r.nextWeek ?? ''];
 }
 
 /**
@@ -244,7 +274,11 @@ export function factsRecap(facts, storylines) {
       text: g.tie ? `${g.winner} and ${g.loser} tied, ${g.score}.` : `${g.winner} beat ${g.loser}, ${g.score}.`,
     })),
     storylines: (storylines ?? []).slice(0, 4).map((s) => ({ title: s.title, text: s.notes.at(-1)?.replace(/^Week \d+: /, '') ?? '' })),
-    nextWeek: (facts.nextWeek ?? []).map((g) => g.game).join('; '),
+    preview: (facts.nextWeek ?? []).slice(0, facts.playoffs ? undefined : MAX_REGULAR_PREVIEWS).map((g) => ({
+      game: g.game.replace(/^[^:]*: /, '').replace(/ \([^)]*\)/g, ''),
+      headline: g.game.includes(':') ? g.game.split(':')[0] : 'Next week',
+      text: g.series ? `${g.series}.` : '',
+    })),
     ledger: [],
   };
 }
@@ -257,7 +291,11 @@ export function problems(recap, { facts, storylines, recentJokes = [] }) {
   const str = (v) => typeof v === 'string';
   const out = [];
   if (!recap || typeof recap !== 'object') return ['The recap must be a JSON object.'];
-  for (const k of ['headline', 'intro', 'nextWeek']) if (!str(recap[k])) out.push(`${k} must be a string.`);
+  for (const k of ['headline', 'intro']) if (!str(recap[k])) out.push(`${k} must be a string.`);
+  const next = facts.nextWeek ?? [];
+  if (!Array.isArray(recap.preview) || recap.preview.some((p) => !p || !str(p.game) || !str(p.headline) || !str(p.text))) out.push('preview must be a list of {game, headline, text}.');
+  else if (facts.playoffs && recap.preview.length !== next.length) out.push(`preview must have one entry per nextWeek game (${next.length}).`);
+  else if (recap.preview.length > Math.min(next.length, facts.playoffs ? next.length : MAX_REGULAR_PREVIEWS)) out.push(`preview has too many games (at most ${Math.min(next.length, MAX_REGULAR_PREVIEWS)}).`);
   if (!str(recap.headline) || !recap.headline.trim()) out.push('headline is empty.');
   if (!Array.isArray(recap.matchups) || recap.matchups.some((m) => !m || !str(m.headline) || !str(m.winner) || !str(m.loser) || !str(m.text))) out.push('matchups must be a list of {headline, winner, loser, text}.');
   else if (recap.matchups.length !== (facts.results ?? []).length) out.push(`matchups must have one entry per game (${(facts.results ?? []).length}).`);
@@ -266,7 +304,8 @@ export function problems(recap, { facts, storylines, recentJokes = [] }) {
   if (out.length) return out;
   const words = (t) => String(t).split(/\s+/).filter(Boolean).length;
   // Game headlines don't count toward the length: they sit above the text.
-  const length = words(recapText({ ...recap, matchups: recap.matchups.map(({ text }) => ({ text })) }));
+  // The preview has its own limit per game.
+  const length = words(recapText({ ...recap, matchups: recap.matchups.map(({ text }) => ({ text })), preview: [] }));
   if (length > MAX_WORDS) out.push(`The recap is ${length} words; keep it under ${MAX_WORDS}.`);
   const noHead = recap.matchups.filter((m) => !m.headline.trim()).map((m) => m.winner);
   if (noHead.length) out.push(`Every game needs a headline (missing: ${noHead.join(', ')}).`);
@@ -278,6 +317,10 @@ export function problems(recap, { facts, storylines, recentJokes = [] }) {
   if (reused.length) out.push(`These were in a recent recap; write new ones: ${reused.map((x) => `"${x}"`).join(' ')}`);
   const long = recap.matchups.filter((m) => words(m.text) > MAX_GAME_WORDS).map((m) => m.winner);
   if (long.length) out.push(`Keep each game under ${MAX_GAME_WORDS} words (too long: ${long.join(', ')}).`);
+  const longPreview = recap.preview.filter((p) => words(p.text) > MAX_PREVIEW_WORDS).map((p) => p.game);
+  if (longPreview.length) out.push(`Keep each preview under ${MAX_PREVIEW_WORDS} words (too long: ${longPreview.join(', ')}).`);
+  const longPrevHead = recap.preview.filter((p) => p.headline.length > MAX_GAME_HEADLINE).map((p) => p.game);
+  if (longPrevHead.length) out.push(`Keep each preview headline under ${MAX_GAME_HEADLINE} characters (too long: ${longPrevHead.join(', ')}).`);
   if (recap.storylines.length > MAX_STORYLINES) out.push(`At most ${MAX_STORYLINES} storylines.`);
   const text = recapText(recap);
   const projections = (text.match(/\bproject(?:ed|ion|ions)\b/gi) ?? []).length;

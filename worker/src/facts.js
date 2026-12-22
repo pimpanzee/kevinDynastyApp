@@ -236,6 +236,64 @@ function series(games, a, b, season, week) {
   return { w, l, t };
 }
 
+/** A game as one line for the writer: "Team 120.5, Team 99.1". */
+const scoreLine = (team, h, hs, a, as) => (hs >= as ? `${team(h)} ${r1(hs)}, ${team(a)} ${r1(as)}` : `${team(a)} ${r1(as)}, ${team(h)} ${r1(hs)}`);
+
+/** A past playoff game's round, from its season's last regular week. */
+const pastRound = (history, s, w, kind) => roundName(w - (history.seasons?.[s]?.regEnd || 14), kind);
+
+/**
+ * Two teams' meetings before (season, week): this season's games and every
+ * earlier postseason game between them, newest first.
+ */
+export function headToHead(history, a, b, season, week, team) {
+  const thisSeason = [];
+  const playoffs = [];
+  for (const [s, w, h, hs, aw, as, kind] of history.games) {
+    if (!((h === a && aw === b) || (h === b && aw === a))) continue;
+    if (s > season || (s === season && w >= week)) continue;
+    const winner = hs === as ? 'tie' : team(hs > as ? h : aw);
+    if (s === season) thisSeason.push({ week: w, winner, score: scoreLine(team, h, hs, aw, as) });
+    else if (kind !== 'regular') playoffs.push({ season: s, round: pastRound(history, s, w, kind), winner, score: scoreLine(team, h, hs, aw, as) });
+  }
+  return { thisSeason, playoffs: playoffs.reverse() };
+}
+
+/**
+ * One team's postseason past, before this season: trips, record in title
+ * bracket games, titles, and how each trip ended, newest first.
+ */
+export function postseasonHistory(history, fid, season, team) {
+  const seasons = history.seasons ?? {};
+  const bySeason = {};
+  for (const [s, w, h, hs, a, as, kind] of history.games) {
+    if (s >= season || kind === 'regular' || (h !== fid && a !== fid)) continue;
+    const mine = h === fid ? hs : as, theirs = h === fid ? as : hs;
+    (bySeason[s] ??= []).push({ w, kind, result: res(mine, theirs), opp: h === fid ? a : h, score: scoreLine(team, h, hs, a, as) });
+  }
+  let w = 0, l = 0;
+  const trips = Object.keys(bySeason).map(Number).sort((x, y) => y - x).map((s) => {
+    const games = bySeason[s].sort((x, y) => x.w - y.w);
+    for (const g of games) if (g.kind === 'Playoffs') g.result === 'W' ? w++ : g.result === 'L' ? l++ : null;
+    const last = games.at(-1);
+    const round = pastRound(history, s, last.w, last.kind);
+    const finish = seasons[s]?.champion === fid ? 'champion'
+      : seasons[s]?.runnerUp === fid ? 'lost the championship'
+      : /3rd/i.test(last.kind) ? (last.result === 'W' ? 'won the 3rd place game' : 'lost the 3rd place game')
+      : last.result === 'L' ? `lost in the ${round.toLowerCase()}` : round;
+    const byeFirst = games[0].w - (seasons[s]?.regEnd || 14) > 1;
+    return { season: s, finish, ...(byeFirst && { bye: true }), games: games.map((g) => `${pastRound(history, s, g.w, g.kind)}: ${g.result} vs ${team(g.opp)} (${g.score})`) };
+  });
+  const titles = Object.entries(seasons).filter(([y, x]) => Number(y) < season && x.champion === fid).map(([y]) => Number(y));
+  return {
+    team: team(fid),
+    playoffTrips: trips.length,
+    playoffRecord: `${w}-${l}`,
+    titles: titles.length ? titles : 'none',
+    trips: trips.length ? trips : 'never made the playoffs before',
+  };
+}
+
 /**
  * Highest and lowest single-game scores before this week, league-wide and per
  * team, from every stored game: { league: { high, low }, team: { fid: { high, low } } }.
@@ -682,10 +740,20 @@ export function buildFacts({ season, week, history, teams, names, players, moves
   for (const t of tradeScoreboard) for (const side of t.sides) if (rebuildingNames.has(side.team)) side.rebuilding = true;
 
   const bracket = week > regEnd ? playoffBracket({ week, regEnd, thisWeek, log, shape, divisionNames, team }) : null;
-  const nextGames = bracket ? bracket.nextPairs : next;
+  // The bracket's next round; if it can't be worked out, MFL's own schedule for next week.
+  const nextGames = bracket?.nextPairs.length ? bracket.nextPairs
+    : bracket ? next.map(([h, a]) => [h, a, week - regEnd === 1 ? 'Semifinal' : 'Playoff game'])
+    : next;
   const nextWeek = nextGames.map(([h, a, label]) => {
     const s = series(history.games, h, a, season, week + 1);
-    return { game: label ? `${label}: ${team(h)} vs ${team(a)}` : `${brief(h)} vs ${brief(a)}`, series: complete ? `${team(h)} ${s.w}-${s.l}${s.t ? `-${s.t}` : ''} all-time` : undefined };
+    const out = { game: label ? `${label}: ${team(h)} vs ${team(a)}` : `${brief(h)} vs ${brief(a)}`, series: complete ? `${team(h)} ${s.w}-${s.l}${s.t ? `-${s.t}` : ''} all-time` : undefined };
+    const meetings = headToHead(history, h, a, season, week + 1, team);
+    if (meetings.thisSeason.length) out.thisSeason = meetings.thisSeason;
+    if (complete) {
+      out.playoffMeetings = meetings.playoffs.length ? meetings.playoffs : 'none: first postseason meeting';
+      if (bracket) out.postseasonHistory = [h, a].map((fid) => postseasonHistory(history, fid, season, team));
+    }
+    return out;
   });
 
   return {

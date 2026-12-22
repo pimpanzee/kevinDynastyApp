@@ -243,6 +243,18 @@ export class HistoryStore {
     }
   }
 
+  /** Gives stored games their bracket names ({ "week:id:id": name }). Returns how many changed. */
+  retag(season, tags) {
+    let n = 0;
+    for (const g of this.sql.exec("SELECT week, home, away, kind FROM hist_games WHERE season = ? AND kind != 'regular'", season).toArray()) {
+      const kind = tags[pairKey(g.week, g.home, g.away)];
+      if (!kind || kind === g.kind) continue;
+      this.sql.exec('UPDATE hist_games SET kind = ? WHERE season = ? AND week = ? AND home = ?', kind, season, g.week, g.home);
+      n += 1;
+    }
+    return n;
+  }
+
   /**
    * One scheduled run's share of the work: at most READS_PER_RUN reads.
    * `sched` is the relay's { week, kickoffs } for the current season.
@@ -283,11 +295,43 @@ export class HistoryStore {
         const changes = statCorrections(this.storedWeek(current, w), week);
         if (changes.length) corrections.push({ season: current, week: w, changes });
       }
-      this.saveWeek(current, w, week);
+      this.saveWeek(current, w, week, info.brackets ? tagPlayoffs(info.brackets.filter((b) => b.games)).tags : {});
       weeks[w] = { first: seen?.first ?? now, last: now };
       done.push(`${current} week ${w}`);
     }
-    this.saveSeason(current, { ...info, weeks });
+    info = { ...info, weeks };
+    this.saveSeason(current, info);
+
+    // Playoff weeks: the brackets say which games are playoff games (and the
+    // next round's pairings). Read them after each playoff week is stored,
+    // then label the stored games, so a wild card game isn't "Consolation".
+    const playoffWeeks = Object.keys(weeks).map(Number).filter((w) => info.regEnd && w > info.regEnd);
+    if (playoffWeeks.length) {
+      const lastPlayoff = Math.max(...playoffWeeks);
+      if (!info.brackets && budget > 0) {
+        info.brackets = readBrackets(await read(current, 'TYPE=playoffBrackets')).map((b) => ({ ...b, games: null }));
+        this.saveSeason(current, info);
+        done.push(`${current} brackets`);
+      }
+      for (const b of info.brackets ?? []) {
+        // Re-read once the week it was last read for has new results in it.
+        if (budget <= 0 || (b.games && b.readFor >= lastPlayoff && weeks[lastPlayoff].last <= b.readAt)) continue;
+        b.games = readBracket(await read(current, `TYPE=playoffBracket&BRACKET_ID=${b.id}`));
+        b.readFor = lastPlayoff;
+        b.readAt = now;
+        this.saveSeason(current, info);
+        done.push(`${current} bracket ${b.id}`);
+      }
+      const tagged = tagPlayoffs((info.brackets ?? []).filter((b) => b.games));
+      const retagged = this.retag(current, tagged.tags);
+      if (retagged) done.push(`${current} ${retagged} playoff games labeled`);
+      // The champion, once the final (the main bracket's game in the last week) is scored.
+      const main = (info.brackets ?? []).reduce((m, b) => (!m || b.teams > m.teams ? b : m), null);
+      if (tagged.champion && main?.games?.at(-1)?.week === info.end && info.champion !== tagged.champion) {
+        info = { ...info, champion: tagged.champion, runnerUp: tagged.runnerUp };
+        this.saveSeason(current, info);
+      }
+    }
 
     // Earlier seasons, oldest first, until each is complete.
     for (const season of info.seasons.filter((s) => s < current)) {
