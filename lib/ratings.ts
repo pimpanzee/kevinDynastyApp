@@ -15,6 +15,11 @@ import type { RatingsView } from '@/lib/types';
  *   the loser, K = 32 scaled by margin (ln(|margin| + 1) / 2, kept to 0.5–1.5).
  * - ALL-PLAY: the record from playing every other team every week.
  * - LUCK: actual wins − all-play expected wins.
+ *
+ * Playoff weeks count too, but only for teams in a real game that week.
+ * Bye and out-of-bracket teams often leave lineups unset, so their scores are
+ * skipped and their numbers stay where the last game they played left them.
+ * All-play in a playoff week compares only the teams that played.
  */
 
 interface Tally { pf: number; pp: number; wins: number; games: number; apW: number; apL: number; apT: number; elo: number; scores: number[] }
@@ -95,7 +100,7 @@ function powerRanks(t: Map<string, Tally>) {
 export async function getRatingsView(): Promise<RatingsView> {
   const now = resolveNow().getTime();
   const [league, nfl] = await Promise.all([getLeague(), getNflSchedule()]);
-  const done = Math.min(lastCompletedWeek(nfl, now), league.lastRegularSeasonWeek);
+  const done = Math.min(lastCompletedWeek(nfl, now), league.endWeek);
   const ids = league.franchises.map((f) => f.id);
   const t = await tallyThrough(done, ids, league.startWeek);
   const { pwr, rank } = powerRanks(t);
