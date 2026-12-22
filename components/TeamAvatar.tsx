@@ -15,7 +15,8 @@ export default function TeamAvatar({ name, icon, size = 30, mine = false, code }
   const [failed, setFailed] = useState(false);
   const showIcon = icon && !failed;
   return (
-    <span style={{
+    // data-initials: what the full-page screenshot shows if the icon can't be fetched.
+    <span data-initials={code ?? teamInitials(name)} style={{
       width: size, height: size, flex: 'none', borderRadius: 2, overflow: 'hidden',
       background: showIcon ? 'var(--bg-300)' : mine ? 'var(--volt)' : 'var(--bg-300)',
       color: mine ? 'var(--on-volt)' : 'var(--ink)',

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import ShotButton from '@/components/ShotButton';
 import TeamAvatar from '@/components/TeamAvatar';
 import { useChosenTeam } from '@/lib/myTeam';
 
@@ -30,7 +31,7 @@ export function Wordmark() {
 
 /**
  * The 56px top bar: wordmark (or a back arrow + `title` on drill-ins), an
- * optional control slot, and the way into Settings — the viewer's team chip,
+ * optional control slot, the full-page screenshot button, and the way into Settings — the viewer's team chip,
  * or a gear until they pick a team. Settings itself passes `back` and no avatar.
  */
 export default function HeaderBar({ right, back, title, noSettings }: { right?: ReactNode; back?: string | (() => void); title?: ReactNode; noSettings?: boolean }) {
@@ -49,6 +50,7 @@ export default function HeaderBar({ right, back, title, noSettings }: { right?: 
         </>
       ) : <Wordmark />}
       <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>{right}</span>
+      <ShotButton />
       {!noSettings && (
         <Link
           href="/settings/"
