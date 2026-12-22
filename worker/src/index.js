@@ -89,6 +89,8 @@ export default {
       return news(player, cors, ctx);
     }
 
+    if (url.pathname === '/img') return teamIcon(url.searchParams.get('u') ?? '', cors, ctx);
+
     let target;
     if (url.pathname === '/live') {
       const week = Number(url.searchParams.get('week'));
@@ -569,6 +571,36 @@ function payload(entry, stale, maxAgeMs) {
   const body = { ...entry.payload, fetchedAt: entry.fetchedAt, stale };
   const maxAge = Math.max(0, Math.floor(maxAgeMs / 1000));
   return json(body, 200, { 'Cache-Control': `public, max-age=${maxAge}` });
+}
+
+/**
+ * MFL team icons with CORS, for the full-page screenshot (lib/fullPageShot.ts):
+ * MFL serves them without Access-Control headers, so the page can't draw them
+ * into an image itself. Only myfantasyleague.com images, cached a day.
+ */
+async function teamIcon(raw, cors, ctx) {
+  let src;
+  try {
+    src = new URL(raw);
+  } catch {
+    return json({ error: 'Bad url' }, 400, cors);
+  }
+  if (src.protocol !== 'https:' || !/(^|\.)myfantasyleague\.com$/i.test(src.hostname)) {
+    return json({ error: 'Bad url' }, 400, cors);
+  }
+  const cache = caches.default;
+  const key = new Request(`https://img-cache/${encodeURIComponent(src.href)}`);
+  let res = await cache.match(key);
+  if (!res) {
+    const upstream = await fetch(src.href, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+    const type = upstream.headers.get('Content-Type') ?? '';
+    if (!upstream.ok || !type.startsWith('image/')) return json({ error: 'No image' }, 502, cors);
+    res = new Response(upstream.body, { headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400' } });
+    ctx.waitUntil(cache.put(key, res.clone()));
+  }
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+  return new Response(res.body, { status: 200, headers });
 }
 
 function corsHeaders(origin, env) {
